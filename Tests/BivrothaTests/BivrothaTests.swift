@@ -64,4 +64,45 @@ final class BivrothaTests: XCTestCase {
     XCTAssertFalse(FileManager.default.fileExists(atPath: d.appendingPathComponent("bvr_q.json").path))
     XCTAssertEqual(e.bodies.last!["events"]![0]["eventName"] as? String, "consent.revoke")
   }
+
+  // Shared with sdk/react-native: sdk/react-native/mobile-conformance.json
+  func testSharedConformance() async throws {
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+      .deletingLastPathComponent().deletingLastPathComponent()
+      .appendingPathComponent("react-native/mobile-conformance.json")
+    let cases = (try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any])["cases"] as! [[String: Any]]
+    XCTAssertFalse(cases.isEmpty)
+    for c in cases {
+      let name = c["name"] as! String
+      let e = Edge(), d = tmp()
+      var offline = false
+      e.status = 200
+      let transport: Bivrotha.Transport = { r in
+        if offline { throw URLError(.notConnectedToInternet) }
+        return try await e.transport(r)
+      }
+      let mk = { Bivrotha(propertyKey: "pk", directory: d, endpoint: "https://e", transport: transport) }
+      var client = mk()
+      for st in c["steps"] as! [[String: String]] {
+        switch st["do"]! {
+        case "track": await client.track(st["name"]!)
+        case "flush": await client.flush()
+        case "consent": await client.setConsent(ConsentStatus(rawValue: st["state"]!)!)
+        case "net": offline = st["state"] == "offline"; e.status = st["state"] == "503" ? 503 : 200
+        case "restart": client = mk()
+        default: XCTFail("\(name): unknown step")
+        }
+      }
+      let want = c["expect"] as! [String: Any]
+      let sent = e.bodies.map { $0["events"]!.map { $0["eventName"] as! String } }
+      XCTAssertEqual(sent, want["sent"] as! [[String]], name)
+      if let p = want["path"] as? String { XCTAssertEqual(e.urls.first, "https://e" + p, name) }
+      let q = d.appendingPathComponent("bvr_q.json")
+      if want["storageEmpty"] as? Bool == true { XCTAssertFalse(FileManager.default.fileExists(atPath: d.path), name) }
+      if want["queueEmpty"] as? Bool == true {
+        let rows = (try? Data(contentsOf: q)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [Any] } ?? []
+        XCTAssertTrue(rows.isEmpty, name)
+      }
+    }
+  }
 }
