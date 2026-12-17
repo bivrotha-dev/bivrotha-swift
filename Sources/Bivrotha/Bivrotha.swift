@@ -42,6 +42,8 @@ public final class Bivrotha {
   private var flagDoc: [String: Flag]?
   private var flagEnv: String?
   private var exposed = Set<String>()
+  private var groupId: String?
+  private var killed = false
 
   public init(
     propertyKey: String, directory: URL, endpoint: String = "https://edge.bivrotha.com",
@@ -137,7 +139,8 @@ public final class Bivrotha {
   }
 
   public func track(_ name: String, _ attrs: [String: JSONValue] = [:]) async {
-    let (st, e) = lock.withLock { (status, make(name, attrs)) }
+    let (st, off, e) = lock.withLock { (status, killed, make(name, attrs)) }
+    if off { return } // remote kill switch: not even held
     switch st {
     case .denied: return
     case .unknown: lock.withLock { mem = Array((mem + [e]).suffix(maxQueue)) }
@@ -153,7 +156,45 @@ public final class Bivrotha {
     await track("identify")
   }
 
+  /// Links a previous id (for example a pre-login anonymous id) to the current subject.
+  public func alias(_ previousId: String) async {
+    await track("alias", ["previousId": .string(previousId)])
+  }
+
+  /// Associates the user with a group (company, store, team); later events carry `$group_id`.
+  public func group(_ id: String, _ traits: [String: JSONValue] = [:]) async {
+    lock.withLock { groupId = id }
+    var t = traits
+    t["groupId"] = .string(id)
+    await track("group", t)
+  }
+
+  /// App lifecycle: call from the app's foreground hook (`cold` on first launch).
+  public func appOpened(cold: Bool = false) async {
+    await track("app_opened", ["cold": .bool(cold)])
+  }
+
+  /// App lifecycle: call when the app leaves the foreground; tracks and flushes.
+  public func appBackgrounded() async {
+    await track("app_backgrounded")
+    await flush()
+  }
+
+  /// Fetches the property's remote SDK config. `enabled: false` is the kill switch: queued
+  /// events are purged and nothing is tracked until a later config re-enables it.
+  @discardableResult
+  public func refreshConfig() async throws -> [String: JSONValue] {
+    let (d, r) = try await get("/v1/sdk-config", [URLQueryItem(name: "k", value: propertyKey)])
+    guard (200..<300).contains(r.statusCode) else { throw BivrothaError.status(r.statusCode) }
+    let cfg = (try? JSONDecoder().decode([String: JSONValue].self, from: d)) ?? [:]
+    let off = cfg["enabled"] == .bool(false)
+    lock.withLock { killed = off; if off { mem = [] } }
+    if off { try? FileManager.default.removeItem(at: queueFile) }
+    return cfg
+  }
+
   public func reset() {
+    lock.withLock { groupId = nil }
     lock.withLock { accountId = nil; anon = uuidv7(); mem = []; flagDoc = nil; flagEnv = nil; exposed = [] }
     try? FileManager.default.removeItem(at: queueFile)
     if consent == .granted { try? lock.withLock { anon }.write(to: idFile, atomically: true, encoding: .utf8) }
@@ -307,10 +348,15 @@ public final class Bivrotha {
     var subject = ["propertyIdScoped": anon]
     if let a = accountId { subject["accountId"] = a }
     let now = Date()
+    var a = attrs
+    if let g = groupId, name != "consent.revoke", a["$group_id"] == nil {
+      a["$group_id"] = .string(g)
+    }
     return Wire(
       eventId: uuidv7(now), eventName: name,
       occurredAt: f.string(from: now), subject: subject,
-      context: ["locale": Locale.current.identifier, "timezone": TimeZone.current.identifier], attributes: attrs)
+      context: ["locale": Locale.current.identifier, "timezone": TimeZone.current.identifier],
+      attributes: a)
   }
 }
 

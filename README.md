@@ -37,6 +37,18 @@ let recs = try await bvr.recommend(RecommendRequest(slot: "home"))
 
 Call `await bvr.flush()` from `sceneDidEnterBackground` (or `.onChange(of: scenePhase)`).
 
+### Lifecycle, groups and the kill switch
+
+```swift
+bvr.attachLifecycle()                        // UIKit: app_opened (cold, then each foreground),
+                                             // app_backgrounded + flush
+await bvr.group("org_9", ["plan": .string("pro")]) // later events carry $group_id
+await bvr.alias(previousAnonId)
+try await bvr.refreshConfig()                // enabled: false stops all tracking
+```
+
+On other platforms call `appOpened(cold:)` and `appBackgrounded()` from your own lifecycle hooks.
+
 ## Behaviour
 
 - Consent starts `.unknown`: events wait in memory only; nothing touches disk or network.

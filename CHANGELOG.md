@@ -6,6 +6,12 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ### Added
 
+- `alias(previousId)` and `group(id, traits)`; after `group`, events carry `$group_id` (never the
+  consent revoke notice). Same event shapes as the browser SDK.
+- `refreshConfig()` reads `GET /v1/sdk-config`; `enabled: false` is the remote kill switch: held
+  and queued events are purged and nothing is tracked until a later config re-enables it.
+- App lifecycle: `appOpened(cold:)`, `appBackgrounded()` (tracks, then flushes) and, on UIKit,
+  `attachLifecycle()` which wires both to the foreground/background notifications.
 - `recommend(RecommendRequest)` sends the one recommend body (`subject`, `slot`, `catalog`, `strategy`, `itemId`, `filters`, `rules`, ...) and returns `Recommendations` (`recId`, `strategy`, `fallback`, items with `reason` and catalog fields).
 - Flags ruleset v2: `decision`, `value(_:fallback:)` and `traits:` on `variant` (typed values, ordered rules, environments, schedules); `Flags.evaluate(_:_:)`, `FlagContext`, `FlagDecision`; `JSONValue` gains `.array` and `.object`. Rule-served variants are now returned (they were replaced by the default). Exposure is deduped per flag, variant and subject. Pinned to the engine by `sdk/flags-v2-vectors.json`.
 
