@@ -2,6 +2,11 @@
 
 All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [semver](https://semver.org/) (see STABILITY.md).
 
+## [Unreleased]
+
+### Added
+- Flags ruleset v2: `decision`, `value(_:fallback:)` and `traits:` on `variant` (typed values, ordered rules, environments, schedules); `Flags.evaluate(_:_:)`, `FlagContext`, `FlagDecision`; `JSONValue` gains `.array` and `.object`. Rule-served variants are now returned (they were replaced by the default). Exposure is deduped per flag, variant and subject. Pinned to the engine by `sdk/flags-v2-vectors.json`.
+
 ## [0.2.0] - 2026-12-17
 
 ### Added

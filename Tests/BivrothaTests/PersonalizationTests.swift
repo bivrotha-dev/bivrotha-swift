@@ -105,6 +105,52 @@ final class PersonalizationTests: XCTestCase {
     XCTAssertFalse(Flags.globMatch("a.b*", "axbc"))
   }
 
+  // Flags ruleset v2, shared with the engine and every SDK: sdk/flags-v2-vectors.json
+  func testSharedFlagsV2Vectors() throws {
+    struct Ctx: Decodable {
+      var subject: String?; var personalization: Bool?; var segments: [String]?
+      var traits: [String: JSONValue]?; var environment: String?; var now: Int64?
+    }
+    struct Expect: Decodable { var variant: String; var value: JSONValue; var exposure: Bool }
+    struct Case: Decodable { var name: String; var flag: String; var ctx: Ctx; var expect: Expect }
+    struct Bucket: Decodable { var salt: String; var flag: String; var subject: String; var value: String }
+    struct Vectors: Decodable { var bucket: [Bucket]; var flags: [Flag]; var cases: [Case] }
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+      .deletingLastPathComponent().deletingLastPathComponent()
+      .appendingPathComponent("flags-v2-vectors.json")
+    let v = try JSONDecoder().decode(Vectors.self, from: Data(contentsOf: url))
+    for b in v.bucket {
+      XCTAssertEqual(String(format: "%.12f", Flags.bucket(b.salt, b.flag, b.subject)), b.value)
+    }
+    XCTAssertFalse(v.cases.isEmpty)
+    for c in v.cases {
+      let f = v.flags.first { $0.key == c.flag }!
+      let ctx = FlagContext(
+        subject: c.ctx.subject ?? "", personalization: c.ctx.personalization ?? false,
+        segments: c.ctx.segments ?? [], traits: c.ctx.traits ?? [:], environment: c.ctx.environment,
+        now: c.ctx.now)
+      let d = Flags.evaluate(f, ctx)
+      XCTAssertEqual(d, FlagDecision(variant: c.expect.variant, value: c.expect.value, exposure: c.expect.exposure), c.name)
+    }
+  }
+
+  func testRuleVariantsAndTypedValues() async {
+    let r = ReadEdge(), e = Edge()
+    r.routes["/v1/flags"] = #"{"environment":"prod","flags":[{"key":"limit","enabled":true,"default_variant":"low","type":"number","rollout_pct":0,"variants":[{"key":"low","weight":1,"value":10},{"key":"high","weight":1,"value":20}],"rules":[{"conditions":[{"attr":"trait.plan","op":"eq","value":"pro"}],"variant":"high"}]}]}"#
+    let c = make(r, e)
+    await c.setConsent(.granted)
+    c.setPersonalization(true)
+    let pro: [String: JSONValue] = ["plan": .string("pro")]
+    let hi = await c.variant("limit", traits: pro)
+    XCTAssertEqual(hi, "high")
+    let v20 = await c.value("limit", fallback: .number(0), traits: pro)
+    XCTAssertEqual(v20, .number(20))
+    let v10 = await c.value("limit", fallback: .number(0))
+    XCTAssertEqual(v10, .number(10))
+    let wrongType = await c.value("limit", fallback: .string("x"))
+    XCTAssertEqual(wrongType, .string("x"))
+  }
+
   func testScreensDeepLinksPushAndWireShape() async {
     let r = ReadEdge(), e = Edge()
     let c = make(r, e)
