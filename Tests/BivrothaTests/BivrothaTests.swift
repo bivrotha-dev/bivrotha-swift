@@ -65,37 +65,52 @@ final class BivrothaTests: XCTestCase {
     XCTAssertEqual(e.bodies.last!["events"]![0]["eventName"] as? String, "consent.revoke")
   }
 
-  // Shared with sdk/react-native: sdk/react-native/mobile-conformance.json
+  // The one mobile suite, shared with every mobile SDK: sdk/react-native/mobile-conformance.json
   func testSharedConformance() async throws {
     let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
       .deletingLastPathComponent().deletingLastPathComponent()
       .appendingPathComponent("react-native/mobile-conformance.json")
-    let cases = (try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any])["cases"] as! [[String: Any]]
+    let root = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
+    let cases = root["cases"] as! [[String: Any]]
+    let inv = root["invariants"] as! [String: Any]
     XCTAssertFalse(cases.isEmpty)
+    for v in root["bucket"] as! [[String: String]] {
+      XCTAssertEqual(String(format: "%.12f", Flags.bucket(v["salt"]!, v["flag"]!, v["subject"]!)), v["value"]!)
+    }
     for c in cases {
       let name = c["name"] as! String
       let e = Edge(), d = tmp()
       var offline = false
-      e.status = 200
+      var failing = false
       let transport: Bivrotha.Transport = { r in
         if offline { throw URLError(.notConnectedToInternet) }
+        // only accepted (2xx) batches are recorded
+        if failing { return HTTPURLResponse(url: r.url!, statusCode: 503, httpVersion: nil, headerFields: nil)! }
         return try await e.transport(r)
       }
       let mk = { Bivrotha(propertyKey: "pk", directory: d, endpoint: "https://e", transport: transport) }
       var client = mk()
-      for st in c["steps"] as! [[String: String]] {
-        switch st["do"]! {
-        case "track": await client.track(st["name"]!)
+      for st in c["steps"] as! [[String: Any]] {
+        switch st["do"] as! String {
+        case "track": for _ in 0..<(st["times"] as? Int ?? 1) { await client.track(st["name"] as! String) }
         case "flush": await client.flush()
-        case "consent": await client.setConsent(ConsentStatus(rawValue: st["state"]!)!)
-        case "net": offline = st["state"] == "offline"; e.status = st["state"] == "503" ? 503 : 200
+        case "consent": await client.setConsent(ConsentStatus(rawValue: st["state"] as! String)!)
+        case "net": offline = st["state"] as? String == "offline"; failing = st["state"] as? String == "503"
         case "restart": client = mk()
         default: XCTFail("\(name): unknown step")
         }
       }
       let want = c["expect"] as! [String: Any]
       let sent = e.bodies.map { $0["events"]!.map { $0["eventName"] as! String } }
-      XCTAssertEqual(sent, want["sent"] as! [[String]], name)
+      if let w = want["sent"] as? [[String]] { XCTAssertEqual(sent, w, name) }
+      if let w = want["sentCounts"] as? [Int] { XCTAssertEqual(sent.map(\.count), w, name) }
+      let re = try NSRegularExpression(pattern: inv["eventId"] as! String)
+      for ev in e.bodies.flatMap({ $0["events"]! }) {
+        let id = ev["eventId"] as! String
+        XCTAssertNotNil(re.firstMatch(in: id, range: NSRange(id.startIndex..., in: id)), name)
+        XCTAssertTrue((ev["purposes"] as? [String] ?? []).contains(inv["purpose"] as! String), name)
+        XCTAssertEqual(ev["schemaVersion"] as? Int, inv["schemaVersion"] as? Int, name)
+      }
       if let p = want["path"] as? String { XCTAssertEqual(e.urls.first, "https://e" + p, name) }
       let q = d.appendingPathComponent("bvr_q.json")
       if want["storageEmpty"] as? Bool == true { XCTAssertFalse(FileManager.default.fileExists(atPath: d.path), name) }
