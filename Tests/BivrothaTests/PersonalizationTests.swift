@@ -77,8 +77,33 @@ final class PersonalizationTests: XCTestCase {
     XCTAssertEqual(recs.map(\.id), ["b", "a"])
     XCTAssertEqual(recs.map(\.score), [2, 0])
     let body = try JSONSerialization.jsonObject(with: r.requests.last!.httpBody!) as! [String: Any]
-    XCTAssertEqual(body["subjectId"] as? String, "acct 1")
-    XCTAssertEqual(body["purpose"] as? String, "PURPOSE_RECOMMENDATIONS")
+    XCTAssertEqual(body["subject"] as? String, "acct 1")
+    XCTAssertEqual(body["candidateIds"] as? [String], ["a", "b"])
+    XCTAssertNil(body["subjectId"])
+  }
+
+  func testRecommendSendsTheOneBodyAndIsNonPersonalWithoutPersonalization() async throws {
+    let r = ReadEdge(), e = Edge()
+    r.routes["/v1/recommend"] =
+      #"{"recId":"r1","strategy":"trending","fallback":"no_subject","items":[{"id":"x","score":3,"#
+      + #""reason":{"code":"trending","text":"Trending now"},"title":"Shoe","price":89}]}"#
+    let c = make(r, e)
+    let none = try await c.recommend(RecommendRequest(slot: "home"))
+    XCTAssertTrue(none.items.isEmpty && r.requests.isEmpty) // no consent: nothing sent
+    await c.setConsent(.granted)
+    var q = RecommendRequest(catalog: "shop", strategy: "similar", itemId: "sku-1", limit: 4)
+    q.filters = ["inStock": true]
+    let out = try await c.recommend(q)
+    XCTAssertEqual(out.recId, "r1")
+    XCTAssertEqual(out.items.first?.reason?.code, "trending")
+    XCTAssertEqual(out.items.first?.title, "Shoe")
+    let body = try JSONSerialization.jsonObject(with: r.requests.last!.httpBody!) as! [String: Any]
+    XCTAssertNil(body["subject"]) // personalization off: non-personal answer
+    XCTAssertEqual(body["catalog"] as? String, "shop")
+    XCTAssertEqual(body["strategy"] as? String, "similar")
+    XCTAssertEqual(body["itemId"] as? String, "sku-1")
+    XCTAssertEqual(body["limit"] as? Int, 4)
+    XCTAssertEqual((body["filters"] as? [String: Bool])?["inStock"], true)
   }
 
   func testPersonalizationSurvivesRestartAndRevokePurges() async {

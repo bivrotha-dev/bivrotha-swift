@@ -213,22 +213,32 @@ public final class Bivrotha {
     return out
   }
 
-  /// Ranks candidate item ids for this user; empty without personalization consent.
-  public func recommend(candidateIds: [String], limit: Int = 6) async throws -> [(id: String, score: Double)] {
-    guard canPersonalize else { return [] }
+  /// The one recommend body (docs/recommendations.md). Without consent nothing is sent and the
+  /// result is empty; with consent but no personalization the subject is left out, so the edge
+  /// answers non-personally (trending, then popular).
+  public func recommend(_ q: RecommendRequest) async throws -> Recommendations {
+    let (ok, personal) = lock.withLock {
+      (status == .granted, status == .granted && personalizationOn)
+    }
+    guard ok else { return Recommendations(recId: nil, strategy: nil, fallback: "no_consent", items: []) }
     var c = URLComponents(string: endpoint + "/v1/recommend")!
     c.queryItems = [URLQueryItem(name: "k", value: propertyKey)]
     var req = URLRequest(url: c.url!)
     req.httpMethod = "POST"
     req.setValue("application/json", forHTTPHeaderField: "content-type")
-    struct Req: Encodable { var subjectId: String; var purpose: String; var candidateIds: [String]; var limit: Int }
-    req.httpBody = try JSONEncoder().encode(
-      Req(subjectId: subjectId, purpose: "PURPOSE_RECOMMENDATIONS", candidateIds: candidateIds, limit: limit))
+    req.httpBody = try JSONSerialization.data(withJSONObject: q.body(subject: personal ? subjectId : nil))
     let (d, r) = try await fetcher(req)
     guard (200..<300).contains(r.statusCode) else { throw BivrothaError.status(r.statusCode) }
-    struct Item: Decodable { var itemId: String; var score: Double? }
-    struct Body: Decodable { var items: [Item]? }
-    return (try JSONDecoder().decode(Body.self, from: d).items ?? []).map { ($0.itemId, $0.score ?? 0) }
+    return try JSONDecoder().decode(Recommendations.self, from: d)
+  }
+
+  /// Re-ranks candidate item ids for this user (`candidateIds` mode of `recommend`).
+  public func recommend(candidateIds: [String], limit: Int = 6) async throws -> [(id: String, score: Double)] {
+    guard canPersonalize else { return [] }
+    var q = RecommendRequest()
+    q.candidateIds = candidateIds
+    q.limit = limit
+    return try await recommend(q).items.map { ($0.id, $0.score) }
   }
 
   private func get(_ path: String, _ q: [URLQueryItem]) async throws -> (Data, HTTPURLResponse) {
@@ -295,6 +305,72 @@ public enum JSONValue: Codable, Equatable {
 }
 
 public enum BivrothaError: Error, Equatable { case status(Int) }
+
+/// The one recommend body (docs/recommendations.md). Every field is optional.
+public struct RecommendRequest {
+  public var slot, catalog, strategy, itemId, segmentId, purpose: String?
+  public var candidateIds, seenIds, fields: [String]?
+  /// Sent as-is: see docs/recommendations.md section 6.
+  public var filters, rules: [String: Any]?
+  public var limit: Int?
+  public init(slot: String? = nil, catalog: String? = nil, strategy: String? = nil, itemId: String? = nil,
+              limit: Int? = nil) {
+    self.slot = slot; self.catalog = catalog; self.strategy = strategy; self.itemId = itemId; self.limit = limit
+  }
+
+  func body(subject: String?) -> [String: Any] {
+    var b: [String: Any] = [:]
+    let pairs: [(String, Any?)] = [
+      ("subject", subject), ("slot", slot), ("catalog", catalog), ("strategy", strategy), ("itemId", itemId),
+      ("segmentId", segmentId), ("candidateIds", candidateIds), ("seenIds", seenIds), ("filters", filters),
+      ("rules", rules), ("limit", limit), ("purpose", purpose), ("fields", fields),
+    ]
+    for (k, v) in pairs { if let v { b[k] = v } }
+    return b
+  }
+}
+
+/// The recommend response. Send `recId` with recommendation_shown / clicked / converted.
+public struct Recommendations: Decodable {
+  public var recId, strategy, fallback: String?
+  public var items: [Item]
+
+  public struct Reason: Decodable, Equatable {
+    public var code, text, itemId: String?
+  }
+  public struct Item: Decodable {
+    public var id: String
+    public var score: Double
+    public var reason: Reason?
+    public var title, url, image, currency: String?
+    public var price: Double?
+    enum K: String, CodingKey { case id, itemId, score, reason, title, url, image, currency, price }
+    public init(from d: Decoder) throws {
+      let c = try d.container(keyedBy: K.self)
+      id = try c.decodeIfPresent(String.self, forKey: .id) ?? c.decode(String.self, forKey: .itemId)
+      score = try c.decodeIfPresent(Double.self, forKey: .score) ?? 0 // protojson omits zero doubles
+      reason = try c.decodeIfPresent(Reason.self, forKey: .reason)
+      title = try c.decodeIfPresent(String.self, forKey: .title)
+      url = try c.decodeIfPresent(String.self, forKey: .url)
+      image = try c.decodeIfPresent(String.self, forKey: .image)
+      currency = try c.decodeIfPresent(String.self, forKey: .currency)
+      price = try c.decodeIfPresent(Double.self, forKey: .price)
+    }
+  }
+
+  public init(recId: String?, strategy: String?, fallback: String?, items: [Item]) {
+    self.recId = recId; self.strategy = strategy; self.fallback = fallback; self.items = items
+  }
+
+  enum K: String, CodingKey { case recId, strategy, fallback, items }
+  public init(from d: Decoder) throws {
+    let c = try d.container(keyedBy: K.self)
+    recId = try c.decodeIfPresent(String.self, forKey: .recId)
+    strategy = try c.decodeIfPresent(String.self, forKey: .strategy)
+    fallback = try c.decodeIfPresent(String.self, forKey: .fallback)
+    items = try c.decodeIfPresent([Item].self, forKey: .items) ?? []
+  }
+}
 
 /// UUIDv7: the edge rejects any other event id version.
 public func uuidv7(_ now: Date = Date()) -> String {
