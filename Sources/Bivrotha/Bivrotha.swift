@@ -32,7 +32,7 @@ public final class Bivrotha {
   private var accountId: String?
 
   public init(
-    propertyKey: String, directory: URL, endpoint: String = "https://edge.bivrotha.net",
+    propertyKey: String, directory: URL, endpoint: String = "https://edge.bivrotha.com",
     batchSize: Int = 20, maxQueue: Int = 500, transport: Transport? = nil
   ) {
     self.propertyKey = propertyKey

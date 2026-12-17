@@ -3,7 +3,7 @@
 Event collection for iOS and macOS apps.
 
 ```
-.package(url: "https://github.com/bivrotha/bivrotha-swift", from: "0.1.0")
+.package(url: "https://github.com/bivrotha-dev/bivrotha-swift", from: "0.1.0")
 ```
 
 Docs: https://bivrotha.com/docs
