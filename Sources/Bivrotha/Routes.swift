@@ -13,4 +13,6 @@ public enum Routes {
   public static let profileFeatures = "/v1/profiles/{subject}/features"
   public static let profilePreferences = "/v1/profiles/{subject}/preferences"
   public static let visitorTokens = "/v1/visitor-tokens"
+  public static let profileChanges = "/v1/profiles/changes"
+  public static let profileChangesStream = "/v1/profiles/changes/stream"
 }
