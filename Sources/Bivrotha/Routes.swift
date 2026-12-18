@@ -8,6 +8,8 @@ public enum Routes {
   public static let flags = "/v1/flags"
   public static let flagsStream = "/v1/flags/stream"
   public static let recommend = "/v1/recommend"
+  public static let lookalike = "/v1/lookalike"
+  public static let lookalikeScore = "/v1/lookalike/score"
   public static let sdkConfig = "/v1/sdk-config"
   public static let profile = "/v1/profiles/{subject}"
   public static let profileFeatures = "/v1/profiles/{subject}/features"

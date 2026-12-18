@@ -347,6 +347,40 @@ public final class Bivrotha {
     return try await recommend(q).items.map { ($0.id, $0.score) }
   }
 
+  /// What users like this one went on to do (POST /v1/lookalike, docs/lookalikes.md): aggregates
+  /// over at least 50 similar past users, never ids. `context` is the first request and session
+  /// (referrer, utm, userAgent, landingUrl, localHour, events); `options` may hold subject, consent,
+  /// scope, outcomes and explain. Nothing is attached for you: without subject and consent this is
+  /// an anonymous, context-only query.
+  public func lookalike(_ context: [String: Any]? = nil, options: [String: Any] = [:]) async throws
+    -> [String: Any]
+  {
+    var body = options
+    body["context"] = context
+    return try await postJSON(Routes.lookalike, body)
+  }
+
+  /// Similarity to a seed (segment, audience, list, `best_customers`): `score`, `percentile`.
+  /// `options` names who is scored: `subject` or `context`.
+  public func lookalikeScore(seed: String, options: [String: Any] = [:]) async throws -> [String: Any] {
+    guard !seed.isEmpty else { throw BivrothaError.invalid("seed is required") }
+    var body = options
+    body["seed"] = seed
+    return try await postJSON(Routes.lookalikeScore, body)
+  }
+
+  private func postJSON(_ route: String, _ fields: [String: Any]) async throws -> [String: Any] {
+    var c = URLComponents(string: endpoint + route)!
+    c.queryItems = [URLQueryItem(name: "k", value: propertyKey)]
+    var req = URLRequest(url: c.url!)
+    req.httpMethod = "POST"
+    req.setValue("application/json", forHTTPHeaderField: "content-type")
+    req.httpBody = try JSONSerialization.data(withJSONObject: fields.filter { !($0.value is NSNull) })
+    let (d, r) = try await fetcher(req)
+    guard (200..<300).contains(r.statusCode) else { throw BivrothaError.status(r.statusCode) }
+    return try JSONSerialization.jsonObject(with: d) as? [String: Any] ?? [:]
+  }
+
   private var subjectPath: String {
     subjectId.addingPercentEncoding(
       withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? ""
@@ -509,7 +543,7 @@ public enum JSONValue: Codable, Equatable {
   }
 }
 
-public enum BivrothaError: Error, Equatable { case status(Int) }
+public enum BivrothaError: Error, Equatable { case status(Int), invalid(String) }
 
 /// The one recommend body (docs/recommendations.md). Every field is optional.
 public struct RecommendRequest {
