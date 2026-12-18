@@ -60,12 +60,12 @@ On other platforms call `appOpened(cold:)` and `appBackgrounded()` from your own
 
 ## Profile, preferences and shared devices
 
-| Call                                                        | Edge route                           | Notes                                                                           |
-| ----------------------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------- |
-| `profile(include:keys:explain:)`                            | `GET /v1/profiles/{subject}`         | nil without personalization consent                                             |
-| `preferences()`, `setPreferences(_:)`, `clearPreferences()` | `/v1/profiles/{subject}/preferences` | analytics consent is enough; `.null` clears a key                               |
-| `messages(limit:)`, `markRead(_:)` | `/v1/profiles/{subject}/messages[/read]` | in-app journey messages; analytics consent is enough |
-| `maxAccountsPerDevice:` (default 3)                         |                                      | an account past the cap gets a fresh anonymous id; the remote config value wins |
+| Call                                                        | Edge route                               | Notes                                                                           |
+| ----------------------------------------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------- |
+| `profile(include:keys:explain:)`                            | `GET /v1/profiles/{subject}`             | nil without personalization consent                                             |
+| `preferences()`, `setPreferences(_:)`, `clearPreferences()` | `/v1/profiles/{subject}/preferences`     | analytics consent is enough; `.null` clears a key                               |
+| `messages(limit:)`, `markRead(_:)`                          | `/v1/profiles/{subject}/messages[/read]` | in-app journey messages; analytics consent is enough                            |
+| `maxAccountsPerDevice:` (default 3)                         |                                          | an account past the cap gets a fresh anonymous id; the remote config value wins |
 
 ## Compatibility and support
 
