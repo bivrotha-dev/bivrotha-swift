@@ -213,7 +213,7 @@ public final class Bivrotha {
   /// events are purged and nothing is tracked until a later config re-enables it.
   @discardableResult
   public func refreshConfig() async throws -> [String: JSONValue] {
-    let (d, r) = try await get("/v1/sdk-config", [URLQueryItem(name: "k", value: propertyKey)])
+    let (d, r) = try await get(Routes.sdkConfig, [URLQueryItem(name: "k", value: propertyKey)])
     guard (200..<300).contains(r.statusCode) else { throw BivrothaError.status(r.statusCode) }
     let cfg = (try? JSONDecoder().decode([String: JSONValue].self, from: d)) ?? [:]
     let off = cfg["enabled"] == .bool(false)
@@ -257,7 +257,7 @@ public final class Bivrotha {
     guard canPersonalize else { return miss }
     var doc = lock.withLock { flagDoc }
     if doc == nil {
-      guard let res = try? await get("/v1/flags", [URLQueryItem(name: "k", value: propertyKey)]),
+      guard let res = try? await get(Routes.flags, [URLQueryItem(name: "k", value: propertyKey)]),
         (200..<300).contains(res.1.statusCode),
         let parsed = try? JSONDecoder().decode(FlagDoc.self, from: res.0)
       else { return miss } // a flag read must never crash the app
@@ -325,7 +325,7 @@ public final class Bivrotha {
       (status == .granted, status == .granted && personalizationOn)
     }
     guard ok else { return Recommendations(recId: nil, strategy: nil, fallback: "no_consent", items: []) }
-    var c = URLComponents(string: endpoint + "/v1/recommend")!
+    var c = URLComponents(string: endpoint + Routes.recommend)!
     c.queryItems = [URLQueryItem(name: "k", value: propertyKey)]
     var req = URLRequest(url: c.url!)
     req.httpMethod = "POST"
@@ -402,7 +402,7 @@ public final class Bivrotha {
   }
 
   private func post(_ events: [Wire]) async throws -> HTTPURLResponse {
-    var c = URLComponents(string: endpoint + "/v1/batch")!
+    var c = URLComponents(string: endpoint + Routes.batch)!
     c.queryItems = [URLQueryItem(name: "k", value: propertyKey)]
     var req = URLRequest(url: c.url!)
     req.httpMethod = "POST"
