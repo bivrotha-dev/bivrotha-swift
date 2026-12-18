@@ -199,4 +199,30 @@ final class PersonalizationTests: XCTestCase {
     XCTAssertTrue(id.hasPrefix("01234567-89ab-7"), id)
     XCTAssertTrue("89ab".contains(Array(id)[19]), id)
   }
+
+  func testAccountCapProfileAndPreferences() async throws {
+    let r = ReadEdge(), e = Edge()
+    r.routes["/v1/sdk-config"] = #"{"maxAccountsPerDevice":2}"#
+    r.routes["/preferences"] = #"{"values":{"tone":"short"}}"#
+    let c = make(r, e)
+    await c.setConsent(.granted)
+    try await c.refreshConfig()
+    await c.identify("a1")
+    await c.identify("a2")
+    c.reset()
+    let anon = c.subjectId
+    await c.identify("a3") // third account on a cap of 2: fresh anonymous id
+    let last = e.bodies.flatMap { $0["events"]! }.last!
+    XCTAssertNotEqual((last["subject"] as! [String: Any])["propertyIdScoped"] as? String, anon)
+    let none = try await c.profile()
+    XCTAssertNil(none)
+    c.setPersonalization(true)
+    r.routes["/" + c.subjectId] = #"{"known":true}"#
+    let doc = try await c.profile(explain: true)
+    XCTAssertEqual(doc?["known"] as? Bool, true)
+    XCTAssertTrue(r.requests.last!.url!.query!.contains("explain=1"))
+    let p = try await c.setPreferences(["tone": .string("short")])
+    XCTAssertNotNil(p?["values"])
+    XCTAssertEqual(r.requests.last!.httpMethod, "PUT")
+  }
 }

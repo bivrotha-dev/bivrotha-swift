@@ -44,11 +44,18 @@ public final class Bivrotha {
   private var exposed = Set<String>()
   private var groupId: String?
   private var killed = false
+  private var remoteCap: Int?
+  /// Shared-device protection (ID-4): at most this many accounts are linked to one anonymous id;
+  /// an account beyond the cap gets a fresh anonymous id first. 0 = no cap. A remote
+  /// `maxAccountsPerDevice` from `refreshConfig` wins.
+  public let maxAccountsPerDevice: Int
 
   public init(
     propertyKey: String, directory: URL, endpoint: String = "https://edge.bivrotha.com",
-    batchSize: Int = 20, maxQueue: Int = 500, transport: Transport? = nil, fetcher: Fetcher? = nil
+    batchSize: Int = 20, maxQueue: Int = 500, transport: Transport? = nil, fetcher: Fetcher? = nil,
+    maxAccountsPerDevice: Int = 3
   ) {
+    self.maxAccountsPerDevice = maxAccountsPerDevice
     self.propertyKey = propertyKey
     self.endpoint = endpoint.hasSuffix("/") ? String(endpoint.dropLast()) : endpoint
     self.dir = directory
@@ -67,6 +74,7 @@ public final class Bivrotha {
   private var queueFile: URL { dir.appendingPathComponent("bvr_q.json") }
   private var idFile: URL { dir.appendingPathComponent("bvr_aid") }
   private var pzFile: URL { dir.appendingPathComponent("bvr_pz") }
+  private var accFile: URL { dir.appendingPathComponent("bvr_acc.json") }
 
   public var consent: ConsentStatus { lock.withLock { status } }
   public var personalization: Bool { lock.withLock { personalizationOn } }
@@ -88,6 +96,7 @@ public final class Bivrotha {
       try? FileManager.default.removeItem(at: queueFile)
       try? FileManager.default.removeItem(at: idFile)
       try? FileManager.default.removeItem(at: pzFile)
+      try? FileManager.default.removeItem(at: accFile)
       // revoke notice carries no profile data and is never stored
       _ = try? await post([make("consent.revoke", [:])])
     }
@@ -152,8 +161,28 @@ public final class Bivrotha {
   }
 
   public func identify(_ id: String) async {
+    if lock.withLock({ accountId }) != id { deviceAccount(id) }
     lock.withLock { accountId = id }
     await track("identify")
+  }
+
+  /// Accounts linked to this device; past the cap the device gets a fresh anonymous id (ID-4).
+  private func deviceAccount(_ id: String) {
+    let granted = consent == .granted
+    var list: [String] = []
+    if granted, let d = try? Data(contentsOf: accFile) {
+      list = (try? JSONDecoder().decode([String].self, from: d)) ?? []
+    }
+    if list.contains(id) { return }
+    let cap = lock.withLock { remoteCap } ?? maxAccountsPerDevice
+    if cap > 0 && list.count >= cap {
+      let fresh = uuidv7()
+      lock.withLock { anon = fresh; flagDoc = nil; exposed = [] }
+      if granted { try? fresh.write(to: idFile, atomically: true, encoding: .utf8) }
+      list = Array(list.suffix(cap - 1)) // forget the oldest so the list stays at the cap
+    }
+    list.append(id)
+    if granted, let d = try? JSONEncoder().encode(list) { try? d.write(to: accFile, options: .atomic) }
   }
 
   /// Links a previous id (for example a pre-login anonymous id) to the current subject.
@@ -184,11 +213,13 @@ public final class Bivrotha {
   /// events are purged and nothing is tracked until a later config re-enables it.
   @discardableResult
   public func refreshConfig() async throws -> [String: JSONValue] {
-    let (d, r) = try await get("/v1/sdk-config", [URLQueryItem(name: "k", value: propertyKey)])
+    let (d, r) = try await get(Routes.sdkConfig, [URLQueryItem(name: "k", value: propertyKey)])
     guard (200..<300).contains(r.statusCode) else { throw BivrothaError.status(r.statusCode) }
     let cfg = (try? JSONDecoder().decode([String: JSONValue].self, from: d)) ?? [:]
     let off = cfg["enabled"] == .bool(false)
-    lock.withLock { killed = off; if off { mem = [] } }
+    var cap: Int?
+    if case .number(let n)? = cfg["maxAccountsPerDevice"] { cap = Int(n) }
+    lock.withLock { killed = off; remoteCap = cap; if off { mem = [] } }
     if off { try? FileManager.default.removeItem(at: queueFile) }
     return cfg
   }
@@ -226,7 +257,7 @@ public final class Bivrotha {
     guard canPersonalize else { return miss }
     var doc = lock.withLock { flagDoc }
     if doc == nil {
-      guard let res = try? await get("/v1/flags", [URLQueryItem(name: "k", value: propertyKey)]),
+      guard let res = try? await get(Routes.flags, [URLQueryItem(name: "k", value: propertyKey)]),
         (200..<300).contains(res.1.statusCode),
         let parsed = try? JSONDecoder().decode(FlagDoc.self, from: res.0)
       else { return miss } // a flag read must never crash the app
@@ -294,7 +325,7 @@ public final class Bivrotha {
       (status == .granted, status == .granted && personalizationOn)
     }
     guard ok else { return Recommendations(recId: nil, strategy: nil, fallback: "no_consent", items: []) }
-    var c = URLComponents(string: endpoint + "/v1/recommend")!
+    var c = URLComponents(string: endpoint + Routes.recommend)!
     c.queryItems = [URLQueryItem(name: "k", value: propertyKey)]
     var req = URLRequest(url: c.url!)
     req.httpMethod = "POST"
@@ -314,6 +345,55 @@ public final class Bivrotha {
     return try await recommend(q).items.map { ($0.id, $0.score) }
   }
 
+  private var subjectPath: String {
+    subjectId.addingPercentEncoding(
+      withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? ""
+  }
+
+  /// The user's profile document (GET /v1/profiles/{subject}): only granted purposes, never
+  /// identifiers. Nil without personalization consent.
+  public func profile(include: [String] = [], keys: [String] = [], explain: Bool = false)
+    async throws -> [String: Any]?
+  {
+    guard canPersonalize else { return nil }
+    var q = [URLQueryItem(name: "k", value: propertyKey),
+             URLQueryItem(name: "purpose", value: "personalization")]
+    if !include.isEmpty { q.append(URLQueryItem(name: "include", value: include.joined(separator: ","))) }
+    if !keys.isEmpty { q.append(URLQueryItem(name: "keys", value: keys.joined(separator: ","))) }
+    if explain { q.append(URLQueryItem(name: "explain", value: "1")) }
+    let (d, r) = try await get("/v1/profiles/\(subjectPath)", q)
+    guard (200..<300).contains(r.statusCode) else { throw BivrothaError.status(r.statusCode) }
+    return try JSONSerialization.jsonObject(with: d) as? [String: Any]
+  }
+
+  /// The user's stated preferences. Only analytics consent (a stable id) is needed: a person
+  /// can always see what they told us. Nil before consent.
+  public func preferences() async throws -> [String: Any]? { try await prefs("GET", nil) }
+
+  /// Sets preferences; `.null` clears one key.
+  public func setPreferences(_ values: [String: JSONValue]) async throws -> [String: Any]? {
+    try await prefs("PUT", try JSONEncoder().encode(["values": values]))
+  }
+
+  /// Clears every stated preference.
+  public func clearPreferences() async throws -> [String: Any]? { try await prefs("DELETE", nil) }
+
+  private func prefs(_ method: String, _ body: Data?) async throws -> [String: Any]? {
+    guard consent == .granted else { return nil }
+    var c = URLComponents(string: endpoint)!
+    c.percentEncodedPath += "/v1/profiles/\(subjectPath)/preferences"
+    c.queryItems = [URLQueryItem(name: "k", value: propertyKey)]
+    var req = URLRequest(url: c.url!)
+    req.httpMethod = method
+    if let body {
+      req.setValue("application/json", forHTTPHeaderField: "content-type")
+      req.httpBody = body
+    }
+    let (d, r) = try await fetcher(req)
+    guard (200..<300).contains(r.statusCode) else { throw BivrothaError.status(r.statusCode) }
+    return try JSONSerialization.jsonObject(with: d) as? [String: Any]
+  }
+
   private func get(_ path: String, _ q: [URLQueryItem]) async throws -> (Data, HTTPURLResponse) {
     var c = URLComponents(string: endpoint)!
     c.percentEncodedPath += path
@@ -322,7 +402,7 @@ public final class Bivrotha {
   }
 
   private func post(_ events: [Wire]) async throws -> HTTPURLResponse {
-    var c = URLComponents(string: endpoint + "/v1/batch")!
+    var c = URLComponents(string: endpoint + Routes.batch)!
     c.queryItems = [URLQueryItem(name: "k", value: propertyKey)]
     var req = URLRequest(url: c.url!)
     req.httpMethod = "POST"

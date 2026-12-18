@@ -6,6 +6,7 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ### Added
 
+- `profile`, `preferences` / `setPreferences` / `clearPreferences`, and `maxAccountsPerDevice` (shared-device cap, default 3; the remote config value wins).
 - `alias(previousId)` and `group(id, traits)`; after `group`, events carry `$group_id` (never the
   consent revoke notice). Same event shapes as the browser SDK.
 - `refreshConfig()` reads `GET /v1/sdk-config`; `enabled: false` is the remote kill switch: held
