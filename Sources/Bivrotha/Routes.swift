@@ -20,4 +20,10 @@ public enum Routes {
   public static let eventFate = "/v1/events/{id}"
   public static let group = "/v1/groups/{group}"
   public static let messages = "/v1/profiles/{subject}/messages"
+  public static let traits = "/v1/traits"
+  public static let groupEvent = "/v1/group"
+  public static let profileLookup = "/v1/profiles/lookup"
+  public static let bulkImport = "/v1/import"
+  public static let segmentMembership = "/v1/segments/{segment}/membership/{subject}"
+  public static let consent = "/v1/consent/{subject}"
 }
