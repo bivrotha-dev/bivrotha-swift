@@ -515,6 +515,8 @@ public enum BivrothaError: Error, Equatable { case status(Int) }
 public struct RecommendRequest {
   public var slot, catalog, strategy, itemId, segmentId, purpose: String?
   public var candidateIds, seenIds, fields: [String]?
+  /// Re-rank with attributes: id, brand, size, category, price (number or ["amount", "currency"]), ...
+  public var candidates: [[String: Any]]?
   /// Sent as-is: see docs/recommendations.md section 6.
   public var filters, rules: [String: Any]?
   public var limit: Int?
@@ -527,7 +529,7 @@ public struct RecommendRequest {
     var b: [String: Any] = [:]
     let pairs: [(String, Any?)] = [
       ("subject", subject), ("slot", slot), ("catalog", catalog), ("strategy", strategy), ("itemId", itemId),
-      ("segmentId", segmentId), ("candidateIds", candidateIds), ("seenIds", seenIds), ("filters", filters),
+      ("segmentId", segmentId), ("candidateIds", candidateIds), ("candidates", candidates), ("seenIds", seenIds), ("filters", filters),
       ("rules", rules), ("limit", limit), ("purpose", purpose), ("fields", fields),
     ]
     for (k, v) in pairs { if let v { b[k] = v } }
@@ -539,6 +541,12 @@ public struct RecommendRequest {
 public struct Recommendations: Decodable {
   public var recId, strategy, fallback: String?
   public var items: [Item]
+  /// Re-rank mode: candidates you sent that were left out, and why (seen, viewed, purchased, ...).
+  public var removed: [Removed]? = nil
+
+  public struct Removed: Decodable, Equatable {
+    public var id, reason: String
+  }
 
   public struct Reason: Decodable, Equatable {
     public var code, text, itemId: String?
@@ -567,13 +575,14 @@ public struct Recommendations: Decodable {
     self.recId = recId; self.strategy = strategy; self.fallback = fallback; self.items = items
   }
 
-  enum K: String, CodingKey { case recId, strategy, fallback, items }
+  enum K: String, CodingKey { case recId, strategy, fallback, items, removed }
   public init(from d: Decoder) throws {
     let c = try d.container(keyedBy: K.self)
     recId = try c.decodeIfPresent(String.self, forKey: .recId)
     strategy = try c.decodeIfPresent(String.self, forKey: .strategy)
     fallback = try c.decodeIfPresent(String.self, forKey: .fallback)
     items = try c.decodeIfPresent([Item].self, forKey: .items) ?? []
+    removed = try c.decodeIfPresent([Removed].self, forKey: .removed)
   }
 }
 

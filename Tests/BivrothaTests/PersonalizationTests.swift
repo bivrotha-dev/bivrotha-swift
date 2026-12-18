@@ -225,4 +225,12 @@ final class PersonalizationTests: XCTestCase {
     XCTAssertNotNil(p?["values"])
     XCTAssertEqual(r.requests.last!.httpMethod, "PUT")
   }
+
+  func testCandidatesAndRemoved() throws {
+    var q = RecommendRequest()
+    q.candidates = [["id": "n", "brand": "Nike", "size": 10.5]]
+    XCTAssertEqual((q.body(subject: "s1")["candidates"] as? [[String: Any]])?.first?["brand"] as? String, "Nike")
+    let r = try JSONDecoder().decode(Recommendations.self, from: Data(#"{"items":[],"removed":[{"id":"v1","reason":"seen"}]}"#.utf8))
+    XCTAssertEqual(r.removed, [.init(id: "v1", reason: "seen")])
+  }
 }
