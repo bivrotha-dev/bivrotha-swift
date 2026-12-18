@@ -38,6 +38,7 @@ public final class Bivrotha {
   private var mem: [Wire] = []
   private var anon = uuidv7()
   private var accountId: String?
+  private var visitorToken: String?
   private var screenName: String?
   private var flagDoc: [String: Flag]?
   private var flagEnv: String?
@@ -378,6 +379,19 @@ public final class Bivrotha {
   /// Clears every stated preference.
   public func clearPreferences() async throws -> [String: Any]? { try await prefs("DELETE", nil) }
 
+  /// Sets the visitor token (PRO-6) your server minted for this app's anonymous id with
+  /// POST /v1/visitor-tokens. It is sent as X-Bivrotha-Visitor on profile, preference and feature
+  /// calls; the edge refuses those calls from a public key without one. Nil clears it.
+  public func setVisitorToken(_ token: String?) { lock.withLock { visitorToken = token } }
+
+  private func withVisitor(_ req: URLRequest) -> URLRequest {
+    var req = req
+    if let t = lock.withLock({ visitorToken }) {
+      req.setValue(t, forHTTPHeaderField: "X-Bivrotha-Visitor")
+    }
+    return req
+  }
+
   private func prefs(_ method: String, _ body: Data?) async throws -> [String: Any]? {
     guard consent == .granted else { return nil }
     var c = URLComponents(string: endpoint)!
@@ -389,7 +403,7 @@ public final class Bivrotha {
       req.setValue("application/json", forHTTPHeaderField: "content-type")
       req.httpBody = body
     }
-    let (d, r) = try await fetcher(req)
+    let (d, r) = try await fetcher(withVisitor(req))
     guard (200..<300).contains(r.statusCode) else { throw BivrothaError.status(r.statusCode) }
     return try JSONSerialization.jsonObject(with: d) as? [String: Any]
   }
@@ -398,7 +412,7 @@ public final class Bivrotha {
     var c = URLComponents(string: endpoint)!
     c.percentEncodedPath += path
     c.queryItems = q
-    return try await fetcher(URLRequest(url: c.url!))
+    return try await fetcher(withVisitor(URLRequest(url: c.url!)))
   }
 
   private func post(_ events: [Wire]) async throws -> HTTPURLResponse {
