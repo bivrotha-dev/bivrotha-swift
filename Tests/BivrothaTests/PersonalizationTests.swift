@@ -72,7 +72,7 @@ final class PersonalizationTests: XCTestCase {
     let f = try await c.features(["interest.*"])
     XCTAssertEqual(f, ["interest.shoes": 0.7, "interest.bags": 0])
     XCTAssertEqual(r.requests.last!.url!.absoluteString,
-                   "https://e/v1/profiles/acct%201/features?k=pk&purpose=personalization")
+                   "https://e/v1/profiles/acct%201/features?k=pk&purpose=personalization&keys=interest.*")
     let recs = try await c.recommend(candidateIds: ["a", "b"], limit: 2)
     XCTAssertEqual(recs.map(\.id), ["b", "a"])
     XCTAssertEqual(recs.map(\.score), [2, 0])

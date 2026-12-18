@@ -307,7 +307,8 @@ public final class Bivrotha {
     guard canPersonalize else { return [:] }
     let sid = subjectId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? ""
     let (d, r) = try await get("/v1/profiles/\(sid)/features",
-      [URLQueryItem(name: "k", value: propertyKey), URLQueryItem(name: "purpose", value: "personalization")])
+      [URLQueryItem(name: "k", value: propertyKey), URLQueryItem(name: "purpose", value: "personalization")]
+        + patterns.map { URLQueryItem(name: "keys", value: $0) })
     guard (200..<300).contains(r.statusCode) else { throw BivrothaError.status(r.statusCode) }
     struct F: Decodable { var key: String; var value: Double? }
     struct Body: Decodable { var features: [F]? }
@@ -378,6 +379,32 @@ public final class Bivrotha {
 
   /// Clears every stated preference.
   public func clearPreferences() async throws -> [String: Any]? { try await prefs("DELETE", nil) }
+
+  /// Native in-app channel: unread journey messages for this user, newest first. Sending already
+  /// required the journey's consent purpose, so reading needs only consent (a stable id).
+  public func messages(limit: Int? = nil) async throws -> [[String: Any]] {
+    guard consent == .granted else { return [] }
+    var q = [URLQueryItem(name: "k", value: propertyKey)]
+    if let limit { q.append(URLQueryItem(name: "limit", value: String(limit))) }
+    let (d, r) = try await get(Routes.messages.replacingOccurrences(of: "{subject}", with: subjectPath), q)
+    guard (200..<300).contains(r.statusCode) else { throw BivrothaError.status(r.statusCode) }
+    return ((try JSONSerialization.jsonObject(with: d) as? [String: Any])?["messages"] as? [[String: Any]]) ?? []
+  }
+
+  /// Marks messages read once shown or dismissed; returns how many changed.
+  public func markRead(_ ids: [String]) async throws -> Int {
+    guard consent == .granted, !ids.isEmpty else { return 0 }
+    var c = URLComponents(string: endpoint)!
+    c.percentEncodedPath += Routes.messages.replacingOccurrences(of: "{subject}", with: subjectPath) + "/read"
+    c.queryItems = [URLQueryItem(name: "k", value: propertyKey)]
+    var req = URLRequest(url: c.url!)
+    req.httpMethod = "POST"
+    req.setValue("application/json", forHTTPHeaderField: "content-type")
+    req.httpBody = try JSONSerialization.data(withJSONObject: ["ids": Array(ids.prefix(100))])
+    let (d, r) = try await fetcher(withVisitor(req))
+    guard (200..<300).contains(r.statusCode) else { throw BivrothaError.status(r.statusCode) }
+    return ((try JSONSerialization.jsonObject(with: d) as? [String: Any])?["read"] as? Int) ?? 0
+  }
 
   /// Sets the visitor token (PRO-6) your server minted for this app's anonymous id with
   /// POST /v1/visitor-tokens. It is sent as X-Bivrotha-Visitor on profile, preference and feature

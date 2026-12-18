@@ -65,12 +65,12 @@ final class BivrothaTests: XCTestCase {
     XCTAssertEqual(e.bodies.last!["events"]![0]["eventName"] as? String, "consent.revoke")
   }
 
-  // The one mobile suite, shared with every mobile SDK: sdk/react-native/mobile-conformance.json
+  // The one mobile suite, shared with every mobile SDK: sdk/conformance.json (mobile section)
   func testSharedConformance() async throws {
     let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
       .deletingLastPathComponent().deletingLastPathComponent()
-      .appendingPathComponent("react-native/mobile-conformance.json")
-    let root = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
+      .appendingPathComponent("conformance.json")
+    let root = (try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any])["mobile"] as! [String: Any]
     let cases = root["cases"] as! [[String: Any]]
     let inv = root["invariants"] as! [String: Any]
     XCTAssertFalse(cases.isEmpty)
