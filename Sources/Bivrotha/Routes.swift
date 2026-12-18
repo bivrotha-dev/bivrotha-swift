@@ -15,4 +15,9 @@ public enum Routes {
   public static let visitorTokens = "/v1/visitor-tokens"
   public static let profileChanges = "/v1/profiles/changes"
   public static let profileChangesStream = "/v1/profiles/changes/stream"
+  public static let preferenceHistory = "/v1/profiles/{subject}/preferences/history"
+  public static let alias = "/v1/alias"
+  public static let eventFate = "/v1/events/{id}"
+  public static let group = "/v1/groups/{group}"
+  public static let messages = "/v1/profiles/{subject}/messages"
 }
