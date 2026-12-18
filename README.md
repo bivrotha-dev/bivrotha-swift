@@ -58,6 +58,14 @@ On other platforms call `appOpened(cold:)` and `appBackgrounded()` from your own
 - Personalization calls fail closed (fallback / empty) with no network call unless both consents are given.
 - `transport` and `fetcher` are injectable for tests.
 
+## Profile, preferences and shared devices
+
+| Call | Edge route | Notes |
+|---|---|---|
+| `profile(include:keys:explain:)` | `GET /v1/profiles/{subject}` | nil without personalization consent |
+| `preferences()`, `setPreferences(_:)`, `clearPreferences()` | `/v1/profiles/{subject}/preferences` | analytics consent is enough; `.null` clears a key |
+| `maxAccountsPerDevice:` (default 3) | | an account past the cap gets a fresh anonymous id; the remote config value wins |
+
 ## Compatibility and support
 
 - Feature support across every SDK: [SDK support matrix](SUPPORT-MATRIX.md). Every mobile SDK passes the same conformance suite (`mobile-conformance.json`: consent gating, batching, retries, UUIDv7 ids, purposes); every server SDK passes `conformance.json`.
