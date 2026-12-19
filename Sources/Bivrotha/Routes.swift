@@ -34,11 +34,15 @@ public enum Routes {
   public static let status = "/v1/status"
   public static let eventFates = "/v1/events/fates"
   public static let rules = "/v1/rules"
+  public static let limits = "/v1/limits"
   public static let aliasBatch = "/v1/alias/batch"
+  public static let predictionScoresLookup = "/v1/predictions/scores/lookup"
   public static let whoami = "/v1/whoami"
   public static let profileContacts = "/v1/profiles/{subject}/contacts"
   public static let profileContact = "/v1/profiles/{subject}/contacts/{id}"
   public static let consentChange = "/v1/consent/changes/{changeId}"
+  public static let handoffIssue = "/v1/handoff/issue"
+  public static let handoffRedeem = "/v1/handoff/redeem"
 }
 
 /// Regional edge base URLs, by `region` option value.
