@@ -48,6 +48,9 @@ public final class Bivrotha {
   private var anon = uuidv7()
   private var accountId: String?
   private var visitorToken: String?
+  /// Write proof (EV-23): returns the visitor token your backend minted for this anonymous id.
+  private let visitorTokenProvider: ((String) async -> String?)?
+  private var providedToken: String?
   private var screenName: String?
   private var flagDoc: [String: Flag]?
   private var flagEnv: String?
@@ -80,8 +83,10 @@ public final class Bivrotha {
     batchSize: Int = 20, maxQueue: Int = 500, transport: Transport? = nil, fetcher: Fetcher? = nil,
     maxAccountsPerDevice: Int = 3, batchTransport: Fetcher? = nil, appId: String? = nil,
     host: HostInfo? = nil, sessionTimeoutSeconds: Int = 1800, sessionId: (() -> String)? = nil,
-    traceparent: (() throws -> String?)? = nil, now: (() -> Date)? = nil
+    traceparent: (() throws -> String?)? = nil, now: (() -> Date)? = nil,
+    visitorTokenProvider: ((String) async -> String?)? = nil
   ) {
+    self.visitorTokenProvider = visitorTokenProvider
     // Typed app context (EV-21): what the platform says about the app and device, or the host's own.
     self.hostContext = (host ?? HostInfo.current()).context
     self.hostSessionId = sessionId
@@ -336,7 +341,8 @@ public final class Bivrotha {
         // An answer that is not retryable (the body says so; else a 4xx other than 408/429) is permanent: drop it.
         let err = BivrothaError.failure(
           status: res.statusCode, body: body, retryAfterHeader: res.value(forHTTPHeaderField: "Retry-After"))
-        if res.statusCode < 400 || err.retryable {
+        // a refusal of the write proof keeps the events for the next flush (EV-23)
+        if res.statusCode < 400 || err.retryable || (visitorTokenProvider != nil && Bivrotha.visitorRefused(body, res)) {
           if let w = err.retryAfter { lock.withLock { retryNotBefore = Date().addingTimeInterval(Double(w)) } }
           return
         }
@@ -478,6 +484,40 @@ public final class Bivrotha {
     return try await postJSON(Routes.lookalikeScore, body)
   }
 
+  /// App-to-web handoff: `url` with a handoff token (`_bvh`) added, for a link the app opens in the
+  /// browser. Returns `url` unchanged without analytics consent, when the edge refuses (the host is not a
+  /// property with handoff on) or does not answer, so a link always works.
+  public func handoffToken(forUrl url: String) async -> String {
+    guard lock.withLock({ status }) == .granted, var u = URLComponents(string: url),
+      let scheme = u.scheme, scheme == "https" || scheme == "http", let host = u.host
+    else { return url }
+    let origin = "\(scheme)://\(host)" + (u.port.map { ":\($0)" } ?? "")
+    guard
+      let j = try? await postJSON(
+        Routes.handoffIssue, ["subject": subjectId, "audience": origin]),
+      let token = j["token"] as? String
+    else { return url }
+    var q = (u.queryItems ?? []).filter { $0.name != "_bvh" }
+    q.append(URLQueryItem(name: "_bvh", value: token))
+    u.queryItems = q
+    return u.string ?? url
+  }
+
+  /// Redeems the token of a link that opened the app: `networkId`, `sameOrg`, and the source property and
+  /// anonymous id when `sameOrg`. Nil when the link carries none, there is no consent, or the edge refuses.
+  public func redeemHandoff(_ url: URL) async -> [String: Any]? {
+    guard lock.withLock({ status }) == .granted,
+      let token = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+        .first(where: { $0.name == "_bvh" })?.value,
+      let j = try? await postJSON(Routes.handoffRedeem, ["token": token, "subject": subjectId]),
+      let nid = j["network_id"] as? String
+    else { return nil }
+    var out: [String: Any] = ["networkId": nid, "sameOrg": j["same_org"] as? Bool ?? false]
+    if let p = j["source_property_id"] as? String { out["sourcePropertyId"] = p }
+    if let s = j["subject"] as? String { out["subject"] = s }
+    return out
+  }
+
   private func postJSON(_ route: String, _ fields: [String: Any]) async throws -> [String: Any] {
     var c = URLComponents(string: endpoint + route)!
     c.queryItems = [URLQueryItem(name: "k", value: propertyKey)]
@@ -604,7 +644,35 @@ public final class Bivrotha {
     let f = ISO8601DateFormatter()
     f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
     req.httpBody = try JSONSerialization.data(withJSONObject: toWireBatch(objs, sentAt: f.string(from: clock())))
-    return try await sender(req)
+    guard visitorTokenProvider != nil else { return try await sender(req) }
+    // Write proof (EV-23): send the provider's token; on visitor_token_required / _invalid ask for a new
+    // one and send the same batch once more.
+    func send(renew: Bool) async throws -> (Data, HTTPURLResponse) {
+      var r = req
+      if let t = await providerToken(renew: renew) { r.setValue(t, forHTTPHeaderField: "X-Bivrotha-Visitor") }
+      return try await sender(r)
+    }
+    let first = try await send(renew: false)
+    guard Bivrotha.visitorRefused(first.0, first.1) else { return first }
+    return try await send(renew: true)
+  }
+
+  /// A valid token of the provider: the cached one until it expires (`v1.<expiry epoch seconds>.<sig>`).
+  private func providerToken(renew: Bool) async -> String? {
+    if !renew, let t = lock.withLock({ providedToken }) {
+      let exp = t.split(separator: ".").dropFirst().first.flatMap { Double($0) } ?? 0
+      if exp > clock().timeIntervalSince1970 { return t }
+    }
+    let t = await visitorTokenProvider?(lock.withLock { anon })
+    lock.withLock { providedToken = t }
+    return t
+  }
+
+  static func visitorRefused(_ body: Data, _ res: HTTPURLResponse) -> Bool {
+    guard res.statusCode == 401 || res.statusCode == 403,
+      case .api(_, let code, _, _) = BivrothaError.failure(status: res.statusCode, body: body, retryAfterHeader: nil)
+    else { return false }
+    return code == "visitor_token_required" || code == "visitor_token_invalid"
   }
 
   private func load() -> [Wire] {
@@ -693,7 +761,7 @@ public enum JSONValue: Codable, Equatable {
 /// and the body's `retryable` (else true for 408, 429, 5xx) and `retryAfter` (body, else the
 /// Retry-After header, in seconds).
 public enum BivrothaError: Error, Equatable {
-  case status(Int), invalid(String), api(status: Int, code: String, retryable: Bool, retryAfter: Int?)
+  case status(Int), invalid(String), api(status: Int, code: String, retryable: Bool = false, retryAfter: Int? = nil)
 
   /// The error for a non-2xx answer: `.api` when the body names a code, else `.status`.
   static func failure(status: Int, body: Data, retryAfterHeader: String?) -> BivrothaError {
