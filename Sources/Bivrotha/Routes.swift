@@ -28,6 +28,7 @@ public enum Routes {
   public static let bulkImport = "/v1/import"
   public static let segmentMembership = "/v1/segments/{segment}/membership/{subject}"
   public static let consent = "/v1/consent/{subject}"
+  public static let flagsUsage = "/v1/flags/usage"
   public static let visitorTokensRevoke = "/v1/visitor-tokens/revoke"
   public static let status = "/v1/status"
   public static let eventFates = "/v1/events/fates"
