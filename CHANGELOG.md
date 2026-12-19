@@ -4,6 +4,15 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ## [Unreleased]
 
+### Added
+
+- `eventIdFrom(_:_:)` / `eventIdFrom(_:parts:)`: deterministic UUIDv5 event ids (EV-18), the same value in every SDK (shared `eventIdFrom` vectors).
+- Batch-level defaults (EV-20): a flush sends `{events, defaults}` with the fields every event shares hoisted once and one `sentAt` stamped when the batch is sent; `toWireBatch(_:sentAt:)` is public. The offline queue format is unchanged and older queue files still send.
+- W3C trace context (DX-107): `traceparent:` init option (a function, called once per event) and `track(_:_:traceparent:)`; a valid value is sent as the event's `traceparent`, an invalid or throwing one is not; `validTraceparent(_:)`.
+- Typed app context (EV-21): events carry `context.surface`, `app` (with `installSource`), `os`, `device`, `network`, `screen` and `campaign`. `HostInfo` / `host:` init option (default `HostInfo.current()`), `setNetworkType(_:)`; `openURL` sets the campaign from utm_*.
+- Session id (EV-22): `context.sessionId` on every event (not the revoke notice), rolled after `sessionTimeoutSeconds` (init option, default 1800) or the property's `sessionTimeoutSeconds` from `refreshConfig()`; `sessionId:` init option hands in the host's own id.
+- `appId` init option (default: the main bundle id). Every request to the edge carries it as `X-Bivrotha-App`, so a public source that lists app ids accepts the app (EV-70).
+
 ### Changed
 
 - A secret key (`bvk_`) or management token (`bvpat_`) passed as the property key is refused with `credentialError` = `.api(status: 0, code: "secret_key_in_client")` (the initializer does not throw, so the client sends nothing and makes no request); a key that does not start with `bvp_` logs one warning, `propertyKey should start with bvp_`. The key is never printed. Docs and examples spell the keys `bvp_...` (public), `bvk_...` (secret) and `bvpat_...` (management).

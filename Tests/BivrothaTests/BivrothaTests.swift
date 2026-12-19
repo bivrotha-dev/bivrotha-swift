@@ -5,15 +5,38 @@ import FoundationNetworking
 #endif
 
 final class Edge {
+  /// The events of each accepted batch with its `defaults` applied (the long form).
   var bodies: [[String: [[String: Any]]]] = []
+  /// The bodies as sent, with `defaults` (EV-20).
+  var raw: [[String: Any]] = []
   var status = 200
   var urls: [String] = []
+  var appHeaders: [String?] = []
   var fail = false
   func transport(_ r: URLRequest) async throws -> HTTPURLResponse {
     if fail { throw URLError(.notConnectedToInternet) }
     urls.append(r.url!.absoluteString)
-    bodies.append(try JSONSerialization.jsonObject(with: r.httpBody!) as! [String: [[String: Any]]])
+    appHeaders.append(r.value(forHTTPHeaderField: "X-Bivrotha-App"))
+    let body = try JSONSerialization.jsonObject(with: r.httpBody!) as! [String: Any]
+    raw.append(body)
+    bodies.append(["events": Edge.applyDefaults(body)])
     return HTTPURLResponse(url: r.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
+  }
+}
+
+extension Edge {
+  /// Subject, context and provenance merge one level deep; every other key is a whole value the event's own wins over.
+  static func applyDefaults(_ body: [String: Any]) -> [[String: Any]] {
+    let d = body["defaults"] as? [String: Any] ?? [:]
+    return (body["events"] as! [[String: Any]]).map { ev in
+      var out = ev
+      for (k, v) in d where k != "sentAt" {
+        if let dv = v as? [String: Any], ["context", "subject", "provenance"].contains(k) {
+          out[k] = dv.merging(ev[k] as? [String: Any] ?? [:]) { _, own in own }
+        } else if ev[k] == nil { out[k] = v }
+      }
+      return out
+    }
   }
 }
 
@@ -117,12 +140,45 @@ final class BivrothaTests: XCTestCase {
         XCTAssertEqual(ev["schemaVersion"] as? Int, inv["schemaVersion"] as? Int, name)
       }
       if let p = want["path"] as? String { XCTAssertEqual(e.urls.first, "https://e" + p, name) }
+      // EV-20: the first accepted body carries the shared fields once, plus sentAt
+      if let w = want["wire"] as? [String: [String]], let body = e.raw.first {
+        let defaults = body["defaults"] as? [String: Any] ?? [:]
+        for k in w["defaults"] ?? [] { XCTAssertNotNil(defaults[k], "\(name): defaults.\(k)") }
+        for ev in body["events"] as! [[String: Any]] {
+          for k in w["eventsOmit"] ?? [] { XCTAssertNil(ev[k], "\(name): \(k) hoisted") }
+        }
+      }
       let q = d.appendingPathComponent("bvr_q.json")
       if want["storageEmpty"] as? Bool == true { XCTAssertFalse(FileManager.default.fileExists(atPath: d.path), name) }
       if want["queueEmpty"] as? Bool == true {
         let rows = (try? Data(contentsOf: q)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [Any] } ?? []
         XCTAssertTrue(rows.isEmpty, name)
       }
+    }
+  }
+
+  // The app id header (EV-70): sdk/conformance.json "appId" section; a case naming `sdks` without swift is skipped.
+  func testAppIdConformance() async throws {
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+      .deletingLastPathComponent().deletingLastPathComponent()
+      .appendingPathComponent("conformance.json")
+    let root = (try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any])["appId"] as! [String: Any]
+    for c in root["cases"] as! [[String: Any]] {
+      if let sdks = c["sdks"] as? [String], !sdks.contains("swift") { continue }
+      let name = c["name"] as! String
+      let e = Edge()
+      let client = Bivrotha(propertyKey: "pk", directory: tmp(), endpoint: "https://e", transport: e.transport, appId: c["appId"] as? String)
+      for st in c["steps"] as! [[String: Any]] {
+        switch st["do"] as! String {
+        case "track": await client.track(st["name"] as! String)
+        case "flush": await client.flush()
+        case "consent": await client.setConsent(ConsentStatus(rawValue: st["state"] as! String)!)
+        default: XCTFail("\(name): unknown step")
+        }
+      }
+      XCTAssertFalse(e.appHeaders.isEmpty, name)
+      let want = (c["expect"] as! [String: Any])["header"] as? String
+      for h in e.appHeaders { XCTAssertEqual(h, want, name) }
     }
   }
 }

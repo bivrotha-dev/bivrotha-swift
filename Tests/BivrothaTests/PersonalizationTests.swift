@@ -233,7 +233,10 @@ final class PersonalizationTests: XCTestCase {
     XCTAssertEqual(evs[3]["attributes"] as? [String: String], ["provider": "apns", "token": "abcd"])
     for ev in evs {
       XCTAssertEqual(ev["purposes"] as? [String], ["PURPOSE_ANALYTICS"])
-      XCTAssertEqual(Set((ev["context"] as! [String: String]).keys), ["locale", "timezone"])
+      // context is a closed proto message on the edge: only its fields (EV-21)
+      let keys = Set((ev["context"] as! [String: Any]).keys)
+      XCTAssertTrue(keys.isSubset(of: ["locale", "timezone", "surface", "app", "os", "device", "screen", "campaign", "network", "sessionId"]), "\(keys)")
+      XCTAssertTrue(keys.isSuperset(of: ["locale", "timezone", "sessionId", "os"]))
     }
   }
 

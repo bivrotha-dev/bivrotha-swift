@@ -23,9 +23,13 @@ public final class Bivrotha {
     // the edge rejects events without a purpose; events only leave after analytics consent
     var purposes = ["PURPOSE_ANALYTICS"]
     // context is a closed proto message on the edge (locale, timezone, ...): unknown keys reject the event
-    var context: [String: String]
+    // typed (EV-21): strings plus the nested app, os, device, screen, campaign and network objects;
+    // a queue file written by an older SDK holds only strings and still decodes
+    var context: [String: JSONValue]
     var attributes: [String: JSONValue]
     var provenance = ["sdk": "bivrotha-swift", "sdkVersion": Bivrotha.sdkVersion]
+    /// W3C trace context (DX-107); only a valid value is ever stored.
+    var traceparent: String?
   }
 
   private let propertyKey: String
@@ -51,6 +55,16 @@ public final class Bivrotha {
   private var groupId: String?
   private var killed = false
   private var remoteCap: Int?
+  private let hostContext: [String: JSONValue]
+  private let hostSessionId: (() -> String)?
+  private let traceparentOption: (() throws -> String?)?
+  private let clock: () -> Date
+  private let sessionTimeoutSeconds: Int
+  private var remoteSessionTimeoutSeconds: Int?
+  private var sessionIdValue = uuidv7()
+  private var sessionAt: Date?
+  private var networkType: String?
+  private var campaign: [String: JSONValue] = [:]
   /// Shared-device protection (ID-4): at most this many accounts are linked to one anonymous id;
   /// an account beyond the cap gets a fresh anonymous id first. 0 = no cap. A remote
   /// `maxAccountsPerDevice` from `refreshConfig` wins.
@@ -64,8 +78,24 @@ public final class Bivrotha {
   public init(
     propertyKey: String, directory: URL, endpoint: String = "https://edge.bivrotha.com",
     batchSize: Int = 20, maxQueue: Int = 500, transport: Transport? = nil, fetcher: Fetcher? = nil,
-    maxAccountsPerDevice: Int = 3, batchTransport: Fetcher? = nil
+    maxAccountsPerDevice: Int = 3, batchTransport: Fetcher? = nil, appId: String? = nil,
+    host: HostInfo? = nil, sessionTimeoutSeconds: Int = 1800, sessionId: (() -> String)? = nil,
+    traceparent: (() throws -> String?)? = nil, now: (() -> Date)? = nil
   ) {
+    // Typed app context (EV-21): what the platform says about the app and device, or the host's own.
+    self.hostContext = (host ?? HostInfo.current()).context
+    self.hostSessionId = sessionId
+    self.traceparentOption = traceparent
+    self.clock = now ?? { Date() }
+    self.sessionTimeoutSeconds = sessionTimeoutSeconds > 0 ? sessionTimeoutSeconds : 1800
+    // The app's bundle id goes on every request in X-Bivrotha-App (EV-70); `appId` overrides it.
+    let app = appId ?? Bundle.main.bundleIdentifier
+    func tagged(_ r: URLRequest) -> URLRequest {
+      guard let app, !app.isEmpty else { return r }
+      var r = r
+      r.setValue(app, forHTTPHeaderField: "X-Bivrotha-App")
+      return r
+    }
     self.maxAccountsPerDevice = maxAccountsPerDevice
     // Credential kind by prefix (DX-11): never print the key.
     let secret = propertyKey.hasPrefix("bvk_") || propertyKey.hasPrefix("bvpat_")
@@ -82,20 +112,22 @@ public final class Bivrotha {
     self.dir = directory
     self.batchSize = batchSize
     self.maxQueue = maxQueue
-    self.transport = transport ?? { req in
+    let send = transport ?? { req in
       let (_, r) = try await URLSession.shared.data(for: req)
       return r as! HTTPURLResponse
     }
+    self.transport = { req in try await send(tagged(req)) }
     let fetch: Fetcher = fetcher ?? { req in
       let (d, r) = try await URLSession.shared.data(for: req)
       return (d, r as! HTTPURLResponse)
     }
-    self.fetcher = fetch
+    let tf: Fetcher = { req in try await fetch(tagged(req)) }
+    self.fetcher = tf
     // Batch sends read the answer body (retryable, retryAfter). A custom status-only `transport`
     // still works: its answer just carries no body, so the status decides.
-    if let bt = batchTransport { self.sender = bt }
-    else if let t = transport { self.sender = { req in (Data(), try await t(req)) } }
-    else { self.sender = fetch }
+    if let bt = batchTransport { self.sender = { req in try await bt(tagged(req)) } }
+    else if transport != nil { self.sender = { req in (Data(), try await send(tagged(req))) } }
+    else { self.sender = tf }
   }
 
   private var queueFile: URL { dir.appendingPathComponent("bvr_q.json") }
@@ -125,7 +157,7 @@ public final class Bivrotha {
       try? FileManager.default.removeItem(at: pzFile)
       try? FileManager.default.removeItem(at: accFile)
       // revoke notice carries no profile data and is never stored
-      _ = try? await post([make("consent.revoke", [:])])
+      _ = try? await post([lock.withLock { make("consent.revoke", [:], nil, nil) }])
     }
     if s == .denied { lock.withLock { mem = [] } }
   }
@@ -156,7 +188,28 @@ public final class Bivrotha {
 
   /// Tracks `deep_link_opened` with utm_* attribution; the rest of the query is never sent.
   public func openURL(_ url: URL) async {
-    await track("deep_link_opened", Bivrotha.attribution(from: url))
+    let a = Bivrotha.attribution(from: url)
+    var c: [String: JSONValue] = [:]
+    for (k, f) in [("utm_source", "source"), ("utm_medium", "medium"), ("utm_campaign", "name"),
+                   ("utm_term", "term"), ("utm_content", "content")] {
+      if let v = a[k] { c[f] = v }
+    }
+    // the campaign rides on the events of the session (context.campaign); a later link replaces it
+    if !c.isEmpty { lock.withLock { campaign = c } }
+    await track("deep_link_opened", a)
+  }
+
+  /// The connection type events carry as `context.network.type`: "wifi", "cellular", "ethernet" or
+  /// "offline"; any other text is "other"; nil or "" forgets it. Feed it from NWPathMonitor.
+  public func setNetworkType(_ type: String?) {
+    let known: Set<String> = ["wifi", "cellular", "ethernet", "offline"]
+    let t: String? = (type ?? "").isEmpty ? nil : (known.contains(type!) ? type! : "other")
+    lock.withLock { networkType = t }
+  }
+
+  private func appTraceparent() -> String? {
+    guard let f = traceparentOption else { return nil }
+    return (try? f()) ?? nil // a throwing option sends none
   }
 
   static let campaignKeys: Set<String> = ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content"]
@@ -174,8 +227,13 @@ public final class Bivrotha {
     return out
   }
 
-  public func track(_ name: String, _ attrs: [String: JSONValue] = [:]) async {
-    let (st, off, e) = lock.withLock { (status, killed, make(name, attrs)) }
+  /// `traceparent` is a W3C trace context for this event (DX-107); it wins over the client's
+  /// `traceparent` option, and an invalid value is not sent (the event still is).
+  public func track(_ name: String, _ attrs: [String: JSONValue] = [:], traceparent: String? = nil) async {
+    // user closures run before the lock is taken, so they may call back into the client
+    let tp = validTraceparent(traceparent ?? appTraceparent())
+    let sid = hostSessionId?()
+    let (st, off, e) = lock.withLock { (status, killed, make(name, attrs, tp, sid)) }
     if off { return } // remote kill switch: not even held
     switch st {
     case .denied: return
@@ -246,14 +304,20 @@ public final class Bivrotha {
     let off = cfg["enabled"] == .bool(false)
     var cap: Int?
     if case .number(let n)? = cfg["maxAccountsPerDevice"] { cap = Int(n) }
-    lock.withLock { killed = off; remoteCap = cap; if off { mem = [] } }
+    // the property's session timeout (event policy, 60 to 86400 s) overrides the init value (EV-22)
+    var sessionTimeout: Int?
+    if case .number(let n)? = cfg["sessionTimeoutSeconds"], n >= 60, n <= 86_400 { sessionTimeout = Int(n) }
+    lock.withLock { killed = off; remoteCap = cap; remoteSessionTimeoutSeconds = sessionTimeout; if off { mem = [] } }
     if off { try? FileManager.default.removeItem(at: queueFile) }
     return cfg
   }
 
   public func reset() {
     lock.withLock { groupId = nil }
-    lock.withLock { accountId = nil; anon = uuidv7(); mem = []; flagDoc = nil; flagEnv = nil; exposed = [] }
+    lock.withLock {
+      accountId = nil; anon = uuidv7(); mem = []; flagDoc = nil; flagEnv = nil; exposed = []
+      sessionIdValue = uuidv7(); sessionAt = nil; campaign = [:]
+    }
     try? FileManager.default.removeItem(at: queueFile)
     if consent == .granted { try? lock.withLock { anon }.write(to: idFile, atomically: true, encoding: .utf8) }
   }
@@ -533,7 +597,13 @@ public final class Bivrotha {
     var req = URLRequest(url: c.url!)
     req.httpMethod = "POST"
     req.setValue("application/json", forHTTPHeaderField: "content-type")
-    req.httpBody = try JSONEncoder().encode(["events": events])
+    // EV-20: the fields the events share go once in `defaults`, with one sentAt stamped now, as the
+    // batch leaves (never when an event was queued). The queue file keeps the long form.
+    let enc = JSONEncoder()
+    let objs = try events.map { try JSONSerialization.jsonObject(with: enc.encode($0)) as? [String: Any] ?? [:] }
+    let f = ISO8601DateFormatter()
+    f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    req.httpBody = try JSONSerialization.data(withJSONObject: toWireBatch(objs, sentAt: f.string(from: clock())))
     return try await sender(req)
   }
 
@@ -548,12 +618,12 @@ public final class Bivrotha {
   }
 
   // Caller holds no lock requirement: reads are of values only touched under `lock` by callers above.
-  private func make(_ name: String, _ attrs: [String: JSONValue]) -> Wire {
+  private func make(_ name: String, _ attrs: [String: JSONValue], _ traceparent: String?, _ hostSession: String?) -> Wire {
     let f = ISO8601DateFormatter()
     f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
     var subject = ["propertyIdScoped": anon]
     if let a = accountId { subject["accountId"] = a }
-    let now = Date()
+    let now = clock()
     var a = attrs
     if let g = groupId, name != "consent.revoke", a["$group_id"] == nil {
       a["$group_id"] = .string(g)
@@ -561,8 +631,33 @@ public final class Bivrotha {
     return Wire(
       eventId: uuidv7(now), eventName: name,
       occurredAt: f.string(from: now), subject: subject,
-      context: ["locale": Locale.current.identifier, "timezone": TimeZone.current.identifier],
-      attributes: a)
+      context: context(name, now, hostSession),
+      attributes: a, traceparent: traceparent)
+  }
+
+  /// context is a closed proto message on the edge: every key below is a field of it.
+  private func context(_ name: String, _ now: Date, _ hostSession: String?) -> [String: JSONValue] {
+    var c = hostContext
+    c["locale"] = .string(Locale.current.identifier)
+    c["timezone"] = .string(TimeZone.current.identifier)
+    if let n = networkType { c["network"] = .object(["type": .string(n)]) }
+    // the revoke notice carries no profile data: no session, screen or campaign
+    if name == "consent.revoke" { return c }
+    c["sessionId"] = .string(hostSession ?? touchSession(now))
+    if let s = screenName { c["screen"] = .object(["name": .string(s)]) }
+    if !campaign.isEmpty { c["campaign"] = .object(campaign) }
+    return c
+  }
+
+  /// One id for a burst of events; a new one after the property's session timeout without an event.
+  private func touchSession(_ now: Date) -> String {
+    let timeout = remoteSessionTimeoutSeconds ?? sessionTimeoutSeconds
+    if let at = sessionAt, now.timeIntervalSince(at) > Double(timeout) {
+      sessionIdValue = uuidv7(now)
+      campaign = [:]
+    }
+    sessionAt = now
+    return sessionIdValue
   }
 }
 
