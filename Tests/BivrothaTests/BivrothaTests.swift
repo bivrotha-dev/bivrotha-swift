@@ -8,10 +8,12 @@ final class Edge {
   var bodies: [[String: [[String: Any]]]] = []
   var status = 200
   var urls: [String] = []
+  var appHeaders: [String?] = []
   var fail = false
   func transport(_ r: URLRequest) async throws -> HTTPURLResponse {
     if fail { throw URLError(.notConnectedToInternet) }
     urls.append(r.url!.absoluteString)
+    appHeaders.append(r.value(forHTTPHeaderField: "X-Bivrotha-App"))
     bodies.append(try JSONSerialization.jsonObject(with: r.httpBody!) as! [String: [[String: Any]]])
     return HTTPURLResponse(url: r.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
   }
@@ -123,6 +125,31 @@ final class BivrothaTests: XCTestCase {
         let rows = (try? Data(contentsOf: q)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [Any] } ?? []
         XCTAssertTrue(rows.isEmpty, name)
       }
+    }
+  }
+
+  // The app id header (EV-70): sdk/conformance.json "appId" section; a case naming `sdks` without swift is skipped.
+  func testAppIdConformance() async throws {
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+      .deletingLastPathComponent().deletingLastPathComponent()
+      .appendingPathComponent("conformance.json")
+    let root = (try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any])["appId"] as! [String: Any]
+    for c in root["cases"] as! [[String: Any]] {
+      if let sdks = c["sdks"] as? [String], !sdks.contains("swift") { continue }
+      let name = c["name"] as! String
+      let e = Edge()
+      let client = Bivrotha(propertyKey: "pk", directory: tmp(), endpoint: "https://e", transport: e.transport, appId: c["appId"] as? String)
+      for st in c["steps"] as! [[String: Any]] {
+        switch st["do"] as! String {
+        case "track": await client.track(st["name"] as! String)
+        case "flush": await client.flush()
+        case "consent": await client.setConsent(ConsentStatus(rawValue: st["state"] as! String)!)
+        default: XCTFail("\(name): unknown step")
+        }
+      }
+      XCTAssertFalse(e.appHeaders.isEmpty, name)
+      let want = (c["expect"] as! [String: Any])["header"] as? String
+      for h in e.appHeaders { XCTAssertEqual(h, want, name) }
     }
   }
 }

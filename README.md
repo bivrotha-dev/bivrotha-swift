@@ -66,6 +66,7 @@ On other platforms call `appOpened(cold:)` and `appBackgrounded()` from your own
 | `preferences()`, `setPreferences(_:)`, `clearPreferences()` | `/v1/profiles/{subject}/preferences`     | analytics consent is enough; `.null` clears a key                               |
 | `messages(limit:)`, `markRead(_:)`                          | `/v1/profiles/{subject}/messages[/read]` | in-app journey messages; analytics consent is enough                            |
 | `maxAccountsPerDevice:` (default 3)                         |                                          | an account past the cap gets a fresh anonymous id; the remote config value wins |
+| `appId:` (default the main bundle id)                        |                                          | sent as `X-Bivrotha-App` on every request; a public source that lists app ids accepts the app |
 
 ## Lookalikes
 

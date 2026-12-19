@@ -57,22 +57,32 @@ public final class Bivrotha {
   public init(
     propertyKey: String, directory: URL, endpoint: String = "https://edge.bivrotha.com",
     batchSize: Int = 20, maxQueue: Int = 500, transport: Transport? = nil, fetcher: Fetcher? = nil,
-    maxAccountsPerDevice: Int = 3
+    maxAccountsPerDevice: Int = 3, appId: String? = nil
   ) {
+    // The app's bundle id goes on every request in X-Bivrotha-App (EV-70); `appId` overrides it.
+    let app = appId ?? Bundle.main.bundleIdentifier
+    func tagged(_ r: URLRequest) -> URLRequest {
+      guard let app, !app.isEmpty else { return r }
+      var r = r
+      r.setValue(app, forHTTPHeaderField: "X-Bivrotha-App")
+      return r
+    }
     self.maxAccountsPerDevice = maxAccountsPerDevice
     self.propertyKey = propertyKey
     self.endpoint = endpoint.hasSuffix("/") ? String(endpoint.dropLast()) : endpoint
     self.dir = directory
     self.batchSize = batchSize
     self.maxQueue = maxQueue
-    self.transport = transport ?? { req in
+    let send = transport ?? { req in
       let (_, r) = try await URLSession.shared.data(for: req)
       return r as! HTTPURLResponse
     }
-    self.fetcher = fetcher ?? { req in
+    self.transport = { req in try await send(tagged(req)) }
+    let fetch = fetcher ?? { req in
       let (d, r) = try await URLSession.shared.data(for: req)
       return (d, r as! HTTPURLResponse)
     }
+    self.fetcher = { req in try await fetch(tagged(req)) }
   }
 
   private var queueFile: URL { dir.appendingPathComponent("bvr_q.json") }
