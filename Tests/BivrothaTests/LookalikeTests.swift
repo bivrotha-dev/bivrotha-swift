@@ -53,9 +53,9 @@ final class LookalikeTests: XCTestCase {
         XCTAssertEqual(seen, [want! as NSDictionary], name)
       } catch {
         if let typed = c["error"] as? [String: Any] {
-          XCTAssertEqual(
-            error as? BivrothaError,
-            .api(status: typed["status"] as! Int, code: typed["code"] as! String), name)
+          guard case .api(let st, let code, _, _)? = error as? BivrothaError else { XCTFail("\(name): \(error)"); continue }
+          XCTAssertEqual(st, typed["status"] as! Int, name)
+          XCTAssertEqual(code, typed["code"] as! String, name)
           XCTAssertEqual(seen, [want! as NSDictionary], name)
         } else {
           XCTAssertEqual(c["error"] as? Bool, true, "\(name): \(error)")
