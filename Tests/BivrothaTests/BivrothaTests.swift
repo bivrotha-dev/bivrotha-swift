@@ -1,5 +1,8 @@
 import XCTest
 @testable import Bivrotha
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 final class Edge {
   var bodies: [[String: [[String: Any]]]] = []

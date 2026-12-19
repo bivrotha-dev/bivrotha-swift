@@ -1,5 +1,8 @@
 import XCTest
 @testable import Bivrotha
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 final class ParityTests: XCTestCase {
   func tmp() -> URL {

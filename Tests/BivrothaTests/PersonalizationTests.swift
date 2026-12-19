@@ -1,5 +1,8 @@
 import XCTest
 @testable import Bivrotha
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Fake edge for read routes: path -> JSON body, every request recorded.
 final class ReadEdge {

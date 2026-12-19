@@ -1,5 +1,8 @@
 import XCTest
 @testable import Bivrotha
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// The lookalike section of sdk/conformance.json (testdata/ in the mirror).
 final class LookalikeTests: XCTestCase {
@@ -90,6 +93,5 @@ final class LookalikeTests: XCTestCase {
       XCTAssertEqual(out.removed, removed, name)
       XCTAssertEqual(out.recId, (c["result"] as! [String: Any])["recId"] as? String, name)
     }
-  }
   }
 }
