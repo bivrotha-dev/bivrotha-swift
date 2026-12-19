@@ -35,6 +35,8 @@ public final class Bivrotha {
   private let maxQueue: Int
   private let transport: Transport
   private let fetcher: Fetcher
+  private let sender: Fetcher
+  private var retryNotBefore: Date?
   private let lock = NSLock()
   private var status = ConsentStatus.unknown
   private var personalizationOn = false
@@ -57,7 +59,7 @@ public final class Bivrotha {
   public init(
     propertyKey: String, directory: URL, endpoint: String = "https://edge.bivrotha.com",
     batchSize: Int = 20, maxQueue: Int = 500, transport: Transport? = nil, fetcher: Fetcher? = nil,
-    maxAccountsPerDevice: Int = 3
+    maxAccountsPerDevice: Int = 3, batchTransport: Fetcher? = nil
   ) {
     self.maxAccountsPerDevice = maxAccountsPerDevice
     self.propertyKey = propertyKey
@@ -69,10 +71,16 @@ public final class Bivrotha {
       let (_, r) = try await URLSession.shared.data(for: req)
       return r as! HTTPURLResponse
     }
-    self.fetcher = fetcher ?? { req in
+    let fetch: Fetcher = fetcher ?? { req in
       let (d, r) = try await URLSession.shared.data(for: req)
       return (d, r as! HTTPURLResponse)
     }
+    self.fetcher = fetch
+    // Batch sends read the answer body (retryable, retryAfter). A custom status-only `transport`
+    // still works: its answer just carries no body, so the status decides.
+    if let bt = batchTransport { self.sender = bt }
+    else if let t = transport { self.sender = { req in (Data(), try await t(req)) } }
+    else { self.sender = fetch }
   }
 
   private var queueFile: URL { dir.appendingPathComponent("bvr_q.json") }
@@ -238,13 +246,23 @@ public final class Bivrotha {
   /// At-least-once: a batch leaves the disk queue only after a 2xx or a permanent 4xx.
   public func flush() async {
     guard consent == .granted else { return }
+    // the server asked for a wait (Retry-After / retryAfter): nothing leaves before it passes
+    if let t = lock.withLock({ retryNotBefore }), Date() < t { return }
     while true {
       let q = load()
       if q.isEmpty { return }
       let batch = Array(q.prefix(batchSize))
-      guard let res = try? await post(batch) else { return }
-      let permanent = (400..<500).contains(res.statusCode) && res.statusCode != 408 && res.statusCode != 429
-      if !(200..<300).contains(res.statusCode) && !permanent { return }
+      guard let (body, res) = try? await post(batch) else { return }
+      if !(200..<300).contains(res.statusCode) {
+        // An answer that is not retryable (the body says so; else a 4xx other than 408/429) is permanent: drop it.
+        let err = BivrothaError.failure(
+          status: res.statusCode, body: body, retryAfterHeader: res.value(forHTTPHeaderField: "Retry-After"))
+        if res.statusCode < 400 || err.retryable {
+          if let w = err.retryAfter { lock.withLock { retryNotBefore = Date().addingTimeInterval(Double(w)) } }
+          return
+        }
+      }
+      lock.withLock { retryNotBefore = nil }
       save(Array(load().dropFirst(batch.count)))
     }
   }
@@ -382,10 +400,8 @@ public final class Bivrotha {
     let (d, r) = try await fetcher(withVisitor(req))
     guard (200..<300).contains(r.statusCode) else {
       // The edge's code (server_only, visitor_token_invalid, ...) rides in .api.
-      if let code = ((try? JSONSerialization.jsonObject(with: d)) as? [String: Any])?["error"] as? String {
-        throw BivrothaError.api(status: r.statusCode, code: code)
-      }
-      throw BivrothaError.status(r.statusCode)
+      throw BivrothaError.failure(
+        status: r.statusCode, body: d, retryAfterHeader: r.value(forHTTPHeaderField: "Retry-After"))
     }
     return try JSONSerialization.jsonObject(with: d) as? [String: Any] ?? [:]
   }
@@ -485,14 +501,14 @@ public final class Bivrotha {
     return try await fetcher(withVisitor(URLRequest(url: c.url!)))
   }
 
-  private func post(_ events: [Wire]) async throws -> HTTPURLResponse {
+  private func post(_ events: [Wire]) async throws -> (Data, HTTPURLResponse) {
     var c = URLComponents(string: endpoint + Routes.batch)!
     c.queryItems = [URLQueryItem(name: "k", value: propertyKey)]
     var req = URLRequest(url: c.url!)
     req.httpMethod = "POST"
     req.setValue("application/json", forHTTPHeaderField: "content-type")
     req.httpBody = try JSONEncoder().encode(["events": events])
-    return try await transport(req)
+    return try await sender(req)
   }
 
   private func load() -> [Wire] {
@@ -552,8 +568,34 @@ public enum JSONValue: Codable, Equatable {
   }
 }
 
-/// `.api` carries the edge's error code, e.g. 403 `server_only` (a public key named a known user).
-public enum BivrothaError: Error, Equatable { case status(Int), invalid(String), api(status: Int, code: String) }
+/// `.api` carries the edge's error code, e.g. 403 `server_only` (a public key named a known user),
+/// and the body's `retryable` (else true for 408, 429, 5xx) and `retryAfter` (body, else the
+/// Retry-After header, in seconds).
+public enum BivrothaError: Error, Equatable {
+  case status(Int), invalid(String), api(status: Int, code: String, retryable: Bool, retryAfter: Int?)
+
+  /// The error for a non-2xx answer: `.api` when the body names a code, else `.status`.
+  static func failure(status: Int, body: Data, retryAfterHeader: String?) -> BivrothaError {
+    let obj = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+    guard let code = obj?["error"] as? String else { return .status(status) }
+    let byStatus = status == 408 || status == 429 || status >= 500
+    let wait = [obj?["retryAfter"] as? Int, retryAfterHeader.flatMap { Int($0) }].compactMap { $0 }.first { $0 > 0 }
+    return .api(status: status, code: code, retryable: obj?["retryable"] as? Bool ?? byStatus, retryAfter: wait)
+  }
+
+  public var retryable: Bool {
+    switch self {
+    case .api(_, _, let r, _): return r
+    case .status(let s): return s == 408 || s == 429 || s >= 500
+    case .invalid: return false
+    }
+  }
+
+  public var retryAfter: Int? {
+    if case .api(_, _, _, let w) = self { return w }
+    return nil
+  }
+}
 
 /// The one recommend body (docs/recommendations.md). Every field is optional.
 public struct RecommendRequest {
