@@ -1,0 +1,25 @@
+name: ci
+on:
+  push: { branches: [main], tags: ["v*"] }
+  pull_request:
+permissions: { contents: read }
+jobs:
+  test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift test
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: ubuntu-latest
+    permissions: { contents: write, id-token: write, attestations: write }
+    steps:
+      - uses: actions/checkout@v4
+      - name: tag matches Bivrotha.sdkVersion
+        run: grep -q "sdkVersion = \"${GITHUB_REF_NAME#v}\"" Sources/Bivrotha/Bivrotha.swift
+      - run: git archive --format=tar.gz --prefix="bivrotha-swift-$GITHUB_REF_NAME/" -o "bivrotha-swift-$GITHUB_REF_NAME.tar.gz" HEAD
+      - uses: actions/attest-build-provenance@v2
+        with: { subject-path: "*.tar.gz" }
+      - run: gh release create "$GITHUB_REF_NAME" *.tar.gz --generate-notes
+        env: { GH_TOKEN: "${{ github.token }}" }

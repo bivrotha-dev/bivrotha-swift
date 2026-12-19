@@ -144,8 +144,8 @@ final class PersonalizationTests: XCTestCase {
     struct Bucket: Decodable { var salt: String; var flag: String; var subject: String; var value: String }
     struct Vectors: Decodable { var bucket: [Bucket]; var flags: [Flag]; var cases: [Case] }
     let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent().deletingLastPathComponent()
-      .appendingPathComponent("flags-v2-vectors.json")
+      .deletingLastPathComponent()
+      .appendingPathComponent("testdata/flags-v2-vectors.json")
     let v = try JSONDecoder().decode(Vectors.self, from: Data(contentsOf: url))
     for b in v.bucket {
       XCTAssertEqual(String(format: "%.12f", Flags.bucket(b.salt, b.flag, b.subject)), b.value)
