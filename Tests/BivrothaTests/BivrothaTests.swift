@@ -81,6 +81,8 @@ final class BivrothaTests: XCTestCase {
       XCTAssertEqual(String(format: "%.12f", Flags.bucket(v["salt"]!, v["flag"]!, v["subject"]!)), v["value"]!)
     }
     for c in cases {
+      // a case that `requires` an ability (e.g. "timer": a fake clock) is skipped: this runner has none
+      if c["requires"] != nil { continue }
       let name = c["name"] as! String
       let e = Edge(), d = tmp()
       var offline = false
