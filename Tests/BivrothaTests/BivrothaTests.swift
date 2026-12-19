@@ -71,8 +71,8 @@ final class BivrothaTests: XCTestCase {
   // The one mobile suite, shared with every mobile SDK: sdk/conformance.json (mobile section)
   func testSharedConformance() async throws {
     let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent().deletingLastPathComponent()
-      .appendingPathComponent("conformance.json")
+      .deletingLastPathComponent()
+      .appendingPathComponent("testdata/conformance.json")
     let root = (try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any])["mobile"] as! [String: Any]
     let cases = root["cases"] as! [[String: Any]]
     let inv = root["invariants"] as! [String: Any]
