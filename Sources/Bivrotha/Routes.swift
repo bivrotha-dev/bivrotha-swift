@@ -29,4 +29,5 @@ public enum Routes {
   public static let segmentMembership = "/v1/segments/{segment}/membership/{subject}"
   public static let consent = "/v1/consent/{subject}"
   public static let eventFates = "/v1/events/fates"
+  public static let aliasBatch = "/v1/alias/batch"
 }
