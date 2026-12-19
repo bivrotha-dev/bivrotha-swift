@@ -16,7 +16,7 @@ recommendations. Ships a `PrivacyInfo.xcprivacy` App Store privacy manifest (no 
 import Bivrotha
 
 let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-let bvr = Bivrotha(propertyKey: "pk_live_...", directory: support.appendingPathComponent("bivrotha"))
+let bvr = Bivrotha(propertyKey: "bvp_...", directory: support.appendingPathComponent("bivrotha"))
 
 await bvr.setConsent(.granted)        // from your consent screen / ATT result; .denied drops and purges
 bvr.setPersonalization(true)          // flags, features, recommendations
@@ -28,7 +28,7 @@ await bvr.openURL(url)                // in onOpenURL / application(_:open:): ut
 await bvr.setPushToken(deviceToken.map { String(format: "%02x", $0) }.joined())
 
 let v = await bvr.variant("checkout_v2", fallback: "control")
-let interests = try await bvr.features(["interest.*"])
+let interests = try await bvr.features(["affinity:*", "intent"])
 let ranked = try await bvr.recommend(candidateIds: ["l_1", "l_2"], limit: 2)
 // The one recommend body (docs/recommendations.md). Non-personal until personalization is on.
 let recs = try await bvr.recommend(RecommendRequest(slot: "home"))

@@ -54,13 +54,28 @@ public final class Bivrotha {
   /// `maxAccountsPerDevice` from `refreshConfig` wins.
   public let maxAccountsPerDevice: Int
 
+  /// Set when a secret key (`bvk_`) or management token (`bvpat_`) was passed as `propertyKey` (DX-11):
+  /// `.api(status: 0, code: "secret_key_in_client")`. The initializer cannot throw without breaking
+  /// every caller, so such a client sends nothing and makes no request; check this after init.
+  public let credentialError: BivrothaError?
+
   public init(
     propertyKey: String, directory: URL, endpoint: String = "https://edge.bivrotha.com",
     batchSize: Int = 20, maxQueue: Int = 500, transport: Transport? = nil, fetcher: Fetcher? = nil,
     maxAccountsPerDevice: Int = 3
   ) {
     self.maxAccountsPerDevice = maxAccountsPerDevice
-    self.propertyKey = propertyKey
+    // Credential kind by prefix (DX-11): never print the key.
+    let secret = propertyKey.hasPrefix("bvk_") || propertyKey.hasPrefix("bvpat_")
+    if secret {
+      credentialError = .api(status: 0, code: "secret_key_in_client")
+      NSLog("bivrotha: secret_key_in_client: a secret key was passed to a client SDK; use the public bvp_ key and rotate this secret")
+    } else {
+      credentialError = nil
+      if !propertyKey.hasPrefix("bvp_") { NSLog("bivrotha: propertyKey should start with bvp_") }
+    }
+    self.propertyKey = secret ? "" : propertyKey
+    self.killed = secret
     self.endpoint = endpoint.hasSuffix("/") ? String(endpoint.dropLast()) : endpoint
     self.dir = directory
     self.batchSize = batchSize
@@ -305,7 +320,7 @@ public final class Bivrotha {
   /// Re-reads the flag document on the next `variant` call.
   public func refreshFlags() { lock.withLock { flagDoc = nil } }
 
-  /// Profile features matching any glob (e.g. "interest.*"); empty without personalization consent.
+  /// Profile features matching any glob (e.g. "affinity:*"); empty without personalization consent.
   public func features(_ patterns: [String]) async throws -> [String: Double] {
     guard canPersonalize else { return [:] }
     let sid = subjectId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? ""
@@ -488,6 +503,7 @@ public final class Bivrotha {
   }
 
   private func get(_ path: String, _ q: [URLQueryItem]) async throws -> (Data, HTTPURLResponse) {
+    if let e = credentialError { throw e }
     var c = URLComponents(string: endpoint)!
     c.percentEncodedPath += path
     c.queryItems = q
@@ -495,6 +511,7 @@ public final class Bivrotha {
   }
 
   private func post(_ events: [Wire]) async throws -> HTTPURLResponse {
+    if let e = credentialError { throw e }
     var c = URLComponents(string: endpoint + Routes.batch)!
     c.queryItems = [URLQueryItem(name: "k", value: propertyKey)]
     var req = URLRequest(url: c.url!)
@@ -848,7 +865,7 @@ public enum Flags {
     return split(f.rolloutPct ?? 100)
   }
 
-  /// 'interest.*' style glob: '*' matches any run of characters.
+  /// 'affinity:*' style glob: '*' matches any run of characters.
   public static func globMatch(_ pattern: String, _ s: String) -> Bool {
     let parts = pattern.components(separatedBy: "*").map { NSRegularExpression.escapedPattern(for: $0) }
     return s.range(of: "^" + parts.joined(separator: ".*") + "$", options: .regularExpression) != nil

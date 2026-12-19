@@ -25,6 +25,23 @@ final class PersonalizationTests: XCTestCase {
              transport: e.transport, fetcher: r.fetch)
   }
 
+  /// The vectors of sdk/conformance.json `credentialPrefix`, client = browser.
+  func testSecretKeyIsRefusedAndNothingIsSent() async throws {
+    for key in ["bvk_topsecret", "bvpat_x"] {
+      let r = ReadEdge(), e = Edge()
+      let c = Bivrotha(propertyKey: key, directory: tmp(), endpoint: "https://e", batchSize: 1,
+                       transport: e.transport, fetcher: r.fetch)
+      XCTAssertEqual(c.credentialError, .api(status: 0, code: "secret_key_in_client"))
+      await c.setConsent(.granted)
+      await c.track("x")
+      await c.flush()
+      XCTAssertEqual(e.bodies.count, 0)
+      XCTAssertEqual(r.requests.count, 0)
+    }
+    XCTAssertNil(Bivrotha(propertyKey: "bvp_x", directory: tmp()).credentialError)
+    XCTAssertNil(Bivrotha(propertyKey: "pk_live_x", directory: tmp()).credentialError)
+  }
+
   func testFailsClosedWithoutPersonalization() async throws {
     let r = ReadEdge(), e = Edge()
     r.routes["/v1/flags"] = flagJSON
@@ -66,16 +83,16 @@ final class PersonalizationTests: XCTestCase {
 
   func testFeaturesAndRecommend() async throws {
     let r = ReadEdge(), e = Edge()
-    r.routes["/features"] = #"{"features":[{"key":"interest.shoes","value":0.7},{"key":"interest.bags"},{"key":"ltv","value":3}]}"#
+    r.routes["/features"] = #"{"features":[{"key":"affinity:commerce.footwear","value":0.7},{"key":"affinity:commerce.bags"},{"key":"ltv","value":3}]}"#
     r.routes["/v1/recommend"] = #"{"items":[{"itemId":"b","score":2},{"itemId":"a"}]}"#
     let c = make(r, e)
     await c.setConsent(.granted)
     c.setPersonalization(true)
     await c.identify("acct 1")
-    let f = try await c.features(["interest.*"])
-    XCTAssertEqual(f, ["interest.shoes": 0.7, "interest.bags": 0])
+    let f = try await c.features(["affinity:*"])
+    XCTAssertEqual(f, ["affinity:commerce.footwear": 0.7, "affinity:commerce.bags": 0])
     XCTAssertEqual(r.requests.last!.url!.absoluteString,
-                   "https://e/v1/profiles/acct%201/features?k=pk&purpose=personalization&keys=interest.*")
+                   "https://e/v1/profiles/acct%201/features?k=pk&purpose=personalization&keys=affinity:*")
     let recs = try await c.recommend(candidateIds: ["a", "b"], limit: 2)
     XCTAssertEqual(recs.map(\.id), ["b", "a"])
     XCTAssertEqual(recs.map(\.score), [2, 0])
