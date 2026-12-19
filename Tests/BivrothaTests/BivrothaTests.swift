@@ -5,7 +5,10 @@ import FoundationNetworking
 #endif
 
 final class Edge {
+  /// The events of each accepted batch with its `defaults` applied (the long form).
   var bodies: [[String: [[String: Any]]]] = []
+  /// The bodies as sent, with `defaults` (EV-20).
+  var raw: [[String: Any]] = []
   var status = 200
   var urls: [String] = []
   var appHeaders: [String?] = []
@@ -14,8 +17,26 @@ final class Edge {
     if fail { throw URLError(.notConnectedToInternet) }
     urls.append(r.url!.absoluteString)
     appHeaders.append(r.value(forHTTPHeaderField: "X-Bivrotha-App"))
-    bodies.append(try JSONSerialization.jsonObject(with: r.httpBody!) as! [String: [[String: Any]]])
+    let body = try JSONSerialization.jsonObject(with: r.httpBody!) as! [String: Any]
+    raw.append(body)
+    bodies.append(["events": Edge.applyDefaults(body)])
     return HTTPURLResponse(url: r.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
+  }
+}
+
+extension Edge {
+  /// Subject, context and provenance merge one level deep; every other key is a whole value the event's own wins over.
+  static func applyDefaults(_ body: [String: Any]) -> [[String: Any]] {
+    let d = body["defaults"] as? [String: Any] ?? [:]
+    return (body["events"] as! [[String: Any]]).map { ev in
+      var out = ev
+      for (k, v) in d where k != "sentAt" {
+        if let dv = v as? [String: Any], ["context", "subject", "provenance"].contains(k) {
+          out[k] = dv.merging(ev[k] as? [String: Any] ?? [:]) { _, own in own }
+        } else if ev[k] == nil { out[k] = v }
+      }
+      return out
+    }
   }
 }
 
@@ -119,6 +140,14 @@ final class BivrothaTests: XCTestCase {
         XCTAssertEqual(ev["schemaVersion"] as? Int, inv["schemaVersion"] as? Int, name)
       }
       if let p = want["path"] as? String { XCTAssertEqual(e.urls.first, "https://e" + p, name) }
+      // EV-20: the first accepted body carries the shared fields once, plus sentAt
+      if let w = want["wire"] as? [String: [String]], let body = e.raw.first {
+        let defaults = body["defaults"] as? [String: Any] ?? [:]
+        for k in w["defaults"] ?? [] { XCTAssertNotNil(defaults[k], "\(name): defaults.\(k)") }
+        for ev in body["events"] as! [[String: Any]] {
+          for k in w["eventsOmit"] ?? [] { XCTAssertNil(ev[k], "\(name): \(k) hoisted") }
+        }
+      }
       let q = d.appendingPathComponent("bvr_q.json")
       if want["storageEmpty"] as? Bool == true { XCTAssertFalse(FileManager.default.fileExists(atPath: d.path), name) }
       if want["queueEmpty"] as? Bool == true {

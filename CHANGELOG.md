@@ -8,6 +8,11 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 - `recommendations(_:)` is the documented name of the full-response call (`recommend(_:)` stays); `recommend(candidateIds:)` returns `recommendations(...).items`.
 - `Recommendations` carries `variant` and `personalized`.
+- `eventIdFrom(_:_:)` / `eventIdFrom(_:parts:)`: deterministic UUIDv5 event ids (EV-18), the same value in every SDK (shared `eventIdFrom` vectors).
+- Batch-level defaults (EV-20): a flush sends `{events, defaults}` with the fields every event shares hoisted once and one `sentAt` stamped when the batch is sent; `toWireBatch(_:sentAt:)` is public. The offline queue format is unchanged and older queue files still send.
+- W3C trace context (DX-107): `traceparent:` init option (a function, called once per event) and `track(_:_:traceparent:)`; a valid value is sent as the event's `traceparent`, an invalid or throwing one is not; `validTraceparent(_:)`.
+- Typed app context (EV-21): events carry `context.surface`, `app` (with `installSource`), `os`, `device`, `network`, `screen` and `campaign`. `HostInfo` / `host:` init option (default `HostInfo.current()`), `setNetworkType(_:)`; `openURL` sets the campaign from utm_*.
+- Session id (EV-22): `context.sessionId` on every event (not the revoke notice), rolled after `sessionTimeoutSeconds` (init option, default 1800) or the property's `sessionTimeoutSeconds` from `refreshConfig()`; `sessionId:` init option hands in the host's own id.
 - `appId` init option (default: the main bundle id). Every request to the edge carries it as `X-Bivrotha-App`, so a public source that lists app ids accepts the app (EV-70).
 
 ### Changed

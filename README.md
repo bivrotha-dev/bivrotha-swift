@@ -49,6 +49,30 @@ try await bvr.refreshConfig()                // enabled: false stops all trackin
 
 On other platforms call `appOpened(cold:)` and `appBackgrounded()` from your own lifecycle hooks.
 
+### Context, sessions, trace and deterministic ids
+
+```swift
+let bvr = Bivrotha(
+  propertyKey: "bvp_...", directory: dir,
+  host: nil,                     // HostInfo.current() by default: surface, app, os, device (never an id)
+  sessionTimeoutSeconds: 1800,   // the property's sessionTimeoutSeconds (sdk-config) wins
+  sessionId: nil,                // () -> String: hand in your own session id
+  traceparent: { tracer.activeSpan?.traceparent })   // W3C trace context, called once per event
+await bvr.track("checkout", ["total": .number(12)], traceparent: incomingTraceparent) // per event wins
+bvr.setNetworkType("wifi")       // wifi | cellular | ethernet | offline, else "other"
+let id = try eventIdFrom("orders", "shop-1", "o-1") // same UUIDv5 in every SDK; a re-run is a duplicate
+```
+
+- Every event carries the typed `context` (EV-21): `surface`, `app` (name, version, build, namespace,
+  `installSource`), `os`, `device`, `network`, the current `screen` name and the `campaign` (utm_*) of the
+  last `openURL`, plus `context.sessionId` (EV-22): one id for a burst of events, a new one (and a cleared
+  campaign) after the session timeout without an event.
+- A valid `traceparent` (lower case, version not `ff`, ids not all zero) is sent as the event's top-level
+  `traceparent`; an invalid or throwing one is dropped and the event is still sent.
+- A flush sends `{events, defaults}` (EV-20): fields every event of the batch shares (`purposes`, `subject`,
+  `provenance`, shared `context` keys) go once in `defaults`, with one `sentAt` stamped when the batch
+  is sent. `toWireBatch(_:sentAt:)` builds the body; a queue file from an older version still sends.
+
 ## Behaviour
 
 - Consent starts `.unknown`: events wait in memory only; nothing touches disk or network.
