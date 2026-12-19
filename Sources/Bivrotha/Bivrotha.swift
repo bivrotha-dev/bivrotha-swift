@@ -9,7 +9,7 @@ public enum ConsentStatus: String { case granted, denied, unknown }
 /// nothing touches disk or network. `.denied` drops events; `.granted` persists the queue
 /// to a file and sends batches. Feed the ATT / Play consent result into `setConsent`.
 public final class Bivrotha {
-  public static let sdkVersion = "0.4.0"
+  public static let sdkVersion = "0.4.1"
   public typealias Transport = (URLRequest) async throws -> HTTPURLResponse
   /// Reads a response body (flags, features, recommendations). Defaults to URLSession.
   public typealias Fetcher = (URLRequest) async throws -> (Data, HTTPURLResponse)
