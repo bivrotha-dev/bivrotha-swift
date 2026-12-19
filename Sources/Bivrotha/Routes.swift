@@ -30,6 +30,9 @@ public enum Routes {
   public static let consent = "/v1/consent/{subject}"
   public static let status = "/v1/status"
   public static let eventFates = "/v1/events/fates"
+  public static let whoami = "/v1/whoami"
+  public static let profileWearers = "/v1/profiles/{subject}/wearers"
+  public static let profileWearer = "/v1/profiles/{subject}/wearers/{wearer}"
   public static let profileContacts = "/v1/profiles/{subject}/contacts"
   public static let profileContact = "/v1/profiles/{subject}/contacts/{id}"
 }
