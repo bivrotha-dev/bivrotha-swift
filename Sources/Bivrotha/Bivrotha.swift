@@ -325,11 +325,13 @@ public final class Bivrotha {
   /// The one recommend body (docs/recommendations.md). Without consent nothing is sent and the
   /// result is empty; with consent but no personalization the subject is left out, so the edge
   /// answers non-personally (trending, then popular).
-  public func recommend(_ q: RecommendRequest) async throws -> Recommendations {
+  public func recommendations(_ q: RecommendRequest) async throws -> Recommendations {
     let (ok, personal) = lock.withLock {
       (status == .granted, status == .granted && personalizationOn)
     }
-    guard ok else { return Recommendations(recId: nil, strategy: nil, fallback: "no_consent", items: []) }
+    guard ok else {
+      return Recommendations(recId: nil, strategy: nil, fallback: "no_consent", items: [], personalized: false)
+    }
     var c = URLComponents(string: endpoint + Routes.recommend)!
     c.queryItems = [URLQueryItem(name: "k", value: propertyKey)]
     var req = URLRequest(url: c.url!)
@@ -341,13 +343,20 @@ public final class Bivrotha {
     return try JSONDecoder().decode(Recommendations.self, from: d)
   }
 
-  /// Re-ranks candidate item ids for this user (`candidateIds` mode of `recommend`).
+  /// The same call as `recommendations(_:)`, under its earlier name.
+  public func recommend(_ q: RecommendRequest) async throws -> Recommendations {
+    try await recommendations(q)
+  }
+
+  /// Re-ranks candidate item ids for this user (`candidateIds` mode of `recommendations`). Returns
+  /// `recommendations(...).items`: use `recommendations(_:)` for `recId`, `strategy`, `variant`,
+  /// `fallback`, `personalized` and `removed`.
   public func recommend(candidateIds: [String], limit: Int = 6) async throws -> [(id: String, score: Double)] {
     guard canPersonalize else { return [] }
     var q = RecommendRequest()
     q.candidateIds = candidateIds
     q.limit = limit
-    return try await recommend(q).items.map { ($0.id, $0.score) }
+    return try await recommendations(q).items.map { ($0.id, $0.score) }
   }
 
   /// What users like this one went on to do (POST /v1/lookalike, docs/lookalikes.md): aggregates
@@ -583,7 +592,9 @@ public struct RecommendRequest {
 
 /// The recommend response. Send `recId` with recommendation_shown / clicked / converted.
 public struct Recommendations: Decodable {
-  public var recId, strategy, fallback: String?
+  public var recId, strategy, fallback, variant: String?
+  /// False when the list was built without the person's profile (no consent, or no signal).
+  public var personalized: Bool? = nil
   public var items: [Item]
   /// Re-rank mode: candidates you sent that were left out, and why (seen, viewed, purchased, ...).
   public var removed: [Removed]? = nil
@@ -615,16 +626,22 @@ public struct Recommendations: Decodable {
     }
   }
 
-  public init(recId: String?, strategy: String?, fallback: String?, items: [Item]) {
+  public init(
+    recId: String?, strategy: String?, fallback: String?, items: [Item], variant: String? = nil,
+    personalized: Bool? = nil
+  ) {
     self.recId = recId; self.strategy = strategy; self.fallback = fallback; self.items = items
+    self.variant = variant; self.personalized = personalized
   }
 
-  enum K: String, CodingKey { case recId, strategy, fallback, items, removed }
+  enum K: String, CodingKey { case recId, strategy, fallback, variant, personalized, items, removed }
   public init(from d: Decoder) throws {
     let c = try d.container(keyedBy: K.self)
     recId = try c.decodeIfPresent(String.self, forKey: .recId)
     strategy = try c.decodeIfPresent(String.self, forKey: .strategy)
     fallback = try c.decodeIfPresent(String.self, forKey: .fallback)
+    variant = try c.decodeIfPresent(String.self, forKey: .variant)
+    personalized = try c.decodeIfPresent(Bool.self, forKey: .personalized)
     items = try c.decodeIfPresent([Item].self, forKey: .items) ?? []
     removed = try c.decodeIfPresent([Removed].self, forKey: .removed)
   }

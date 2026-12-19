@@ -109,6 +109,29 @@ final class PersonalizationTests: XCTestCase {
     XCTAssertEqual((body["filters"] as? [String: Bool])?["inStock"], true)
   }
 
+  func testRecommendationsCarriesTheWholeResponse() async throws {
+    let r = ReadEdge(), e = Edge()
+    r.routes["/v1/recommend"] =
+      #"{"recId":"r1","strategy":"trending","variant":"b","fallback":"no_consent","personalized":false,"#
+      + #""items":[{"id":"x","score":3}],"removed":[{"id":"z","reason":"seen"}]}"#
+    let c = make(r, e)
+    let none = try await c.recommendations(RecommendRequest(slot: "home"))
+    XCTAssertTrue(none.items.isEmpty && r.requests.isEmpty) // no consent: nothing sent
+    XCTAssertEqual(none.fallback, "no_consent")
+    XCTAssertEqual(none.personalized, false)
+    await c.setConsent(.granted)
+    let out = try await c.recommendations(RecommendRequest(slot: "home"))
+    XCTAssertEqual(out.recId, "r1")
+    XCTAssertEqual(out.strategy, "trending")
+    XCTAssertEqual(out.variant, "b")
+    XCTAssertEqual(out.fallback, "no_consent")
+    XCTAssertEqual(out.personalized, false)
+    XCTAssertEqual(out.items.map(\.id), ["x"])
+    XCTAssertEqual(out.removed, [Recommendations.Removed(id: "z", reason: "seen")])
+    let old = try await c.recommend(RecommendRequest(slot: "home")) // the earlier name
+    XCTAssertEqual(old.recId, "r1")
+  }
+
   func testPersonalizationSurvivesRestartAndRevokePurges() async {
     let r = ReadEdge(), e = Edge(), d = tmp()
     let c = make(r, e, dir: d)

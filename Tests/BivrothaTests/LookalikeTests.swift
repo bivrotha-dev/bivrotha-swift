@@ -83,7 +83,7 @@ final class LookalikeTests: XCTestCase {
       await bv.setConsent(.granted)
       var q = RecommendRequest(catalog: call["catalog"] as? String, limit: call["limit"] as? Int)
       q.candidates = call["candidates"] as? [[String: Any]]
-      let out = try await bv.recommend(q)
+      let out = try await bv.recommendations(q)
       // subject is the SDK's own (consent-gated); the rest of the body passes through
       for k in ["catalog", "candidates", "limit"] {
         XCTAssertEqual(sent[k] as? NSObject, want[k] as? NSObject, "\(name): \(k)")
@@ -91,7 +91,12 @@ final class LookalikeTests: XCTestCase {
       let removed = ((c["result"] as! [String: Any])["removed"] as! [[String: String]])
         .map { Recommendations.Removed(id: $0["id"]!, reason: $0["reason"]!) }
       XCTAssertEqual(out.removed, removed, name)
-      XCTAssertEqual(out.recId, (c["result"] as! [String: Any])["recId"] as? String, name)
+      let result = c["result"] as! [String: Any]
+      XCTAssertEqual(out.recId, result["recId"] as? String, name)
+      XCTAssertEqual(out.strategy, result["strategy"] as? String, name)
+      XCTAssertEqual(out.variant, result["variant"] as? String, name)
+      XCTAssertEqual(out.fallback, result["fallback"] as? String, name)
+      XCTAssertEqual(out.personalized, result["personalized"] as? Bool, name)
     }
   }
 }
