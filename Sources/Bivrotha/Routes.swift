@@ -36,6 +36,7 @@ public enum Routes {
   public static let whoami = "/v1/whoami"
   public static let profileContacts = "/v1/profiles/{subject}/contacts"
   public static let profileContact = "/v1/profiles/{subject}/contacts/{id}"
+  public static let consentChange = "/v1/consent/changes/{changeId}"
 }
 
 /// Regional edge base URLs, by `region` option value.
