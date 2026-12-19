@@ -64,8 +64,16 @@ public final class Bivrotha {
   public init(
     propertyKey: String, directory: URL, endpoint: String = "https://edge.bivrotha.com",
     batchSize: Int = 20, maxQueue: Int = 500, transport: Transport? = nil, fetcher: Fetcher? = nil,
-    maxAccountsPerDevice: Int = 3, batchTransport: Fetcher? = nil
+    maxAccountsPerDevice: Int = 3, batchTransport: Fetcher? = nil, appId: String? = nil
   ) {
+    // The app's bundle id goes on every request in X-Bivrotha-App (EV-70); `appId` overrides it.
+    let app = appId ?? Bundle.main.bundleIdentifier
+    func tagged(_ r: URLRequest) -> URLRequest {
+      guard let app, !app.isEmpty else { return r }
+      var r = r
+      r.setValue(app, forHTTPHeaderField: "X-Bivrotha-App")
+      return r
+    }
     self.maxAccountsPerDevice = maxAccountsPerDevice
     // Credential kind by prefix (DX-11): never print the key.
     let secret = propertyKey.hasPrefix("bvk_") || propertyKey.hasPrefix("bvpat_")
@@ -82,20 +90,22 @@ public final class Bivrotha {
     self.dir = directory
     self.batchSize = batchSize
     self.maxQueue = maxQueue
-    self.transport = transport ?? { req in
+    let send = transport ?? { req in
       let (_, r) = try await URLSession.shared.data(for: req)
       return r as! HTTPURLResponse
     }
+    self.transport = { req in try await send(tagged(req)) }
     let fetch: Fetcher = fetcher ?? { req in
       let (d, r) = try await URLSession.shared.data(for: req)
       return (d, r as! HTTPURLResponse)
     }
-    self.fetcher = fetch
+    let tf: Fetcher = { req in try await fetch(tagged(req)) }
+    self.fetcher = tf
     // Batch sends read the answer body (retryable, retryAfter). A custom status-only `transport`
     // still works: its answer just carries no body, so the status decides.
-    if let bt = batchTransport { self.sender = bt }
-    else if let t = transport { self.sender = { req in (Data(), try await t(req)) } }
-    else { self.sender = fetch }
+    if let bt = batchTransport { self.sender = { req in try await bt(tagged(req)) } }
+    else if transport != nil { self.sender = { req in (Data(), try await send(tagged(req))) } }
+    else { self.sender = tf }
   }
 
   private var queueFile: URL { dir.appendingPathComponent("bvr_q.json") }

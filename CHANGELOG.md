@@ -4,17 +4,17 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ## [Unreleased]
 
-### Changed
-
-- A secret key (`bvk_`) or management token (`bvpat_`) passed as the property key is refused with `credentialError` = `.api(status: 0, code: "secret_key_in_client")` (the initializer does not throw, so the client sends nothing and makes no request); a key that does not start with `bvp_` logs one warning, `propertyKey should start with bvp_`. The key is never printed. Docs and examples spell the keys `bvp_...` (public), `bvk_...` (secret) and `bvpat_...` (management).
-- Feature-key examples use `features(["affinity:*", "intent"])` and a result like `{ "affinity:commerce.fashion": 0.7, intent: 2 }` instead of `interest.*`, which the edge never served. Glob rule: `*` matches any run of characters, including `/`, `.` and `:`.
-
-## [0.4.1] - 2026-12-19
-
 ### Added
 
 - `recommendations(_:)` is the documented name of the full-response call (`recommend(_:)` stays); `recommend(candidateIds:)` returns `recommendations(...).items`.
 - `Recommendations` carries `variant` and `personalized`.
+- `appId` init option (default: the main bundle id). Every request to the edge carries it as `X-Bivrotha-App`, so a public source that lists app ids accepts the app (EV-70).
+
+### Changed
+
+- A secret key (`bvk_`) or management token (`bvpat_`) passed as the property key is refused with `credentialError` = `.api(status: 0, code: "secret_key_in_client")` (the initializer does not throw, so the client sends nothing and makes no request); a key that does not start with `bvp_` logs one warning, `propertyKey should start with bvp_`. The key is never printed. Docs and examples spell the keys `bvp_...` (public), `bvk_...` (secret) and `bvpat_...` (management).
+- Feature-key examples use `features(["affinity:*", "intent"])` and a result like `{ "affinity:commerce.fashion": 0.7, intent: 2 }` instead of `interest.*`, which the edge never served. Glob rule: `*` matches any run of characters, including `/`, `.` and `:`.
+## [0.4.1] - 2026-12-19
 
 ## [0.4.0] - 2026-12-18
 
