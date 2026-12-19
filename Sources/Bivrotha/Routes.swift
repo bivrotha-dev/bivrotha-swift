@@ -35,6 +35,7 @@ public enum Routes {
   public static let eventFates = "/v1/events/fates"
   public static let rules = "/v1/rules"
   public static let limits = "/v1/limits"
+  public static let traitsBatch = "/v1/traits/batch"
   public static let aliasBatch = "/v1/alias/batch"
   public static let predictionScoresLookup = "/v1/predictions/scores/lookup"
   public static let whoami = "/v1/whoami"
