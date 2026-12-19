@@ -2,13 +2,18 @@
 
 All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [semver](https://semver.org/) (see STABILITY.md).
 
-## [Unreleased]
+## [0.4.0] - 2026-12-18
 
 ### Added
 
 - Lookalikes: `lookalike(context, options)` (`POST /v1/lookalike`) and `lookalikeScore(seed)`
   (`POST /v1/lookalike/score`). Answers are aggregates over at least 50 neighbours; see
   docs/lookalikes.md. Scoring a known user (`accountId`/`userId`) needs a server secret key.
+- `lookalike` / `lookalikeScore` send the visitor token (`setVisitorToken`) as `X-Bivrotha-Visitor`.
+- `BivrothaError.api(status:code:)` carries the edge's error code, e.g. 403 `server_only` when a
+  public key names a known user without a visitor token. Exhaustive `switch`es over `BivrothaError`
+  need the new case.
+- `RecommendRequest.candidates` and `Recommendations.removed` are covered by the shared conformance file.
 
 ## [0.3.0] - 2026-12-18
 

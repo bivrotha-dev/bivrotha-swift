@@ -67,6 +67,17 @@ On other platforms call `appOpened(cold:)` and `appBackgrounded()` from your own
 | `messages(limit:)`, `markRead(_:)`                          | `/v1/profiles/{subject}/messages[/read]` | in-app journey messages; analytics consent is enough                            |
 | `maxAccountsPerDevice:` (default 3)                         |                                          | an account past the cap gets a fresh anonymous id; the remote config value wins |
 
+## Lookalikes
+
+```swift
+let out = try await bv.lookalike(["localHour": 21])            // anonymous, context-only
+bv.setVisitorToken(tokenFromYourServer)                         // rides in X-Bivrotha-Visitor
+let s = try await bv.lookalikeScore(seed: "best_customers", options: ["subject": ["accountId": "u_9"]])
+```
+
+A public key naming a known user without a valid visitor token throws
+`BivrothaError.api(status: 403, code: "server_only")`.
+
 ## Compatibility and support
 
 - Feature support across every SDK: [SDK support matrix](SUPPORT-MATRIX.md). Every SDK runs the one shared conformance file (`sdk/conformance.json`, `testdata/conformance.json` in this repo): consent gating, batching, retries, UUIDv7 ids, purposes.

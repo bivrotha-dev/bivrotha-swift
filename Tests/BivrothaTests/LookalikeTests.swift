@@ -3,30 +3,37 @@ import XCTest
 
 /// The lookalike section of sdk/conformance.json (testdata/ in the mirror).
 final class LookalikeTests: XCTestCase {
-  func fixture() throws -> [[String: Any]] {
+  func fixture(_ section: String = "lookalike") throws -> [[String: Any]] {
     let here = URL(fileURLWithPath: #filePath)
     let pkg = here.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     let mirror = pkg.appendingPathComponent("testdata/conformance.json")
     let url = FileManager.default.fileExists(atPath: mirror.path)
       ? mirror : pkg.deletingLastPathComponent().appendingPathComponent("conformance.json")
     let whole = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
-    return (whole["lookalike"] as! [String: Any])["cases"] as! [[String: Any]]
+    return (whole[section] as! [String: Any])["cases"] as! [[String: Any]]
   }
 
   func testConformance() async throws {
     for c in try fixture() {
       let name = c["name"] as! String
       var seen: [NSDictionary] = []
+      let want = c["request"] as? [String: Any]
+      let status = c["status"] as? Int ?? 200
       let reply = try JSONSerialization.data(withJSONObject: c["response"] ?? [:], options: .fragmentsAllowed)
       let fetch: Bivrotha.Fetcher = { r in
-        seen.append([
+        var rec: [String: Any] = [
           "method": r.httpMethod ?? "", "path": r.url!.path,
           "body": try JSONSerialization.jsonObject(with: r.httpBody ?? Data("null".utf8)),
-        ])
-        return (reply, HTTPURLResponse(url: r.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        ]
+        if let h = want?["headers"] as? [String: String] {
+          rec["headers"] = h.keys.reduce(into: [String: String]()) { $0[$1] = r.value(forHTTPHeaderField: $1) ?? "" }
+        }
+        seen.append(rec as NSDictionary)
+        return (reply, HTTPURLResponse(url: r.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
       }
       let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
       let bv = Bivrotha(propertyKey: "pk", directory: dir, endpoint: "https://e", fetcher: fetch)
+      if let t = c["visitorToken"] as? String { bv.setVisitorToken(t) }
       let call = c["call"] as! [String: Any]
       let opts = call["options"] as? [String: Any] ?? [:]
       do {
@@ -36,15 +43,53 @@ final class LookalikeTests: XCTestCase {
         } else {
           out = try await bv.lookalikeScore(seed: call["seed"] as! String, options: opts)
         }
-        XCTAssertNotEqual(c["error"] as? Bool, true, "\(name): want error")
+        XCTAssertNil(c["error"], "\(name): want error")
         // result == response; compared after the same JSON round trip the fake edge applied
-        let want = try JSONSerialization.jsonObject(with: reply) as? NSDictionary
-        XCTAssertEqual(out as NSDictionary, want, name)
-        XCTAssertEqual(seen, [c["request"] as! NSDictionary], name)
+        let wantOut = try JSONSerialization.jsonObject(with: reply) as? NSDictionary
+        XCTAssertEqual(out as NSDictionary, wantOut, name)
+        XCTAssertEqual(seen, [want! as NSDictionary], name)
       } catch {
-        XCTAssertEqual(c["error"] as? Bool, true, "\(name): \(error)")
-        XCTAssertTrue(seen.isEmpty, name)
+        if let typed = c["error"] as? [String: Any] {
+          XCTAssertEqual(
+            error as? BivrothaError,
+            .api(status: typed["status"] as! Int, code: typed["code"] as! String), name)
+          XCTAssertEqual(seen, [want! as NSDictionary], name)
+        } else {
+          XCTAssertEqual(c["error"] as? Bool, true, "\(name): \(error)")
+          XCTAssertTrue(seen.isEmpty, name)
+        }
       }
     }
+  }
+
+  /// The recommend section: candidates pass through, removed comes back typed.
+  func testRecommendConformance() async throws {
+    for c in try fixture("recommend") {
+      let name = c["name"] as! String
+      let call = (c["call"] as! [String: Any])["body"] as! [String: Any]
+      let want = (c["request"] as! [String: Any])["body"] as! [String: Any]
+      var sent: [String: Any] = [:]
+      let reply = try JSONSerialization.data(withJSONObject: c["response"]!)
+      let fetch: Bivrotha.Fetcher = { r in
+        sent = try JSONSerialization.jsonObject(with: r.httpBody!) as! [String: Any]
+        XCTAssertEqual(r.url!.path, (c["request"] as! [String: Any])["path"] as? String, name)
+        return (reply, HTTPURLResponse(url: r.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+      }
+      let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      let bv = Bivrotha(propertyKey: "pk", directory: dir, endpoint: "https://e", fetcher: fetch)
+      await bv.setConsent(.granted)
+      var q = RecommendRequest(catalog: call["catalog"] as? String, limit: call["limit"] as? Int)
+      q.candidates = call["candidates"] as? [[String: Any]]
+      let out = try await bv.recommend(q)
+      // subject is the SDK's own (consent-gated); the rest of the body passes through
+      for k in ["catalog", "candidates", "limit"] {
+        XCTAssertEqual(sent[k] as? NSObject, want[k] as? NSObject, "\(name): \(k)")
+      }
+      let removed = ((c["result"] as! [String: Any])["removed"] as! [[String: String]])
+        .map { Recommendations.Removed(id: $0["id"]!, reason: $0["reason"]!) }
+      XCTAssertEqual(out.removed, removed, name)
+      XCTAssertEqual(out.recId, (c["result"] as! [String: Any])["recId"] as? String, name)
+    }
+  }
   }
 }

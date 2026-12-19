@@ -376,8 +376,14 @@ public final class Bivrotha {
     req.httpMethod = "POST"
     req.setValue("application/json", forHTTPHeaderField: "content-type")
     req.httpBody = try JSONSerialization.data(withJSONObject: fields.filter { !($0.value is NSNull) })
-    let (d, r) = try await fetcher(req)
-    guard (200..<300).contains(r.statusCode) else { throw BivrothaError.status(r.statusCode) }
+    let (d, r) = try await fetcher(withVisitor(req))
+    guard (200..<300).contains(r.statusCode) else {
+      // The edge's code (server_only, visitor_token_invalid, ...) rides in .api.
+      if let code = ((try? JSONSerialization.jsonObject(with: d)) as? [String: Any])?["error"] as? String {
+        throw BivrothaError.api(status: r.statusCode, code: code)
+      }
+      throw BivrothaError.status(r.statusCode)
+    }
     return try JSONSerialization.jsonObject(with: d) as? [String: Any] ?? [:]
   }
 
@@ -441,8 +447,8 @@ public final class Bivrotha {
   }
 
   /// Sets the visitor token (PRO-6) your server minted for this app's anonymous id with
-  /// POST /v1/visitor-tokens. It is sent as X-Bivrotha-Visitor on profile, preference and feature
-  /// calls; the edge refuses those calls from a public key without one. Nil clears it.
+  /// POST /v1/visitor-tokens. It is sent as X-Bivrotha-Visitor on profile, preference, feature and
+  /// lookalike calls; the edge refuses those calls from a public key without one. Nil clears it.
   public func setVisitorToken(_ token: String?) { lock.withLock { visitorToken = token } }
 
   private func withVisitor(_ req: URLRequest) -> URLRequest {
@@ -543,7 +549,8 @@ public enum JSONValue: Codable, Equatable {
   }
 }
 
-public enum BivrothaError: Error, Equatable { case status(Int), invalid(String) }
+/// `.api` carries the edge's error code, e.g. 403 `server_only` (a public key named a known user).
+public enum BivrothaError: Error, Equatable { case status(Int), invalid(String), api(status: Int, code: String) }
 
 /// The one recommend body (docs/recommendations.md). Every field is optional.
 public struct RecommendRequest {
