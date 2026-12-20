@@ -509,7 +509,7 @@ public final class Bivrotha {
       now: Int64(Date().timeIntervalSince1970 * 1000))
     let d = Flags.evaluate(flag, ctx)
     if d.exposure {
-      let first: Bool = lock.withLock { exposed.insert("\(key)\u{0}\(d.variant)\u{0}\(subject)").inserted }
+      let first: Bool = lock.withLock { exposed.insert("\(key)\u{0}\(d.variant)\u{0}\(subject)\u{0}\(flag.epoch ?? 0)").inserted }
       if first { await track("$exposure", ["flag": .string(key), "variant": .string(d.variant)]) }
     }
     return d
@@ -1238,9 +1238,11 @@ public struct Flag: Decodable, Equatable {
   public var environments: [String]?
   public var startAt: String?
   public var endAt: String?
+  /// AJ-83: raised each time an experiment on the flag starts or resumes; part of the exposure memory's key. Absent: 0.
+  public var epoch: Int?
 
   enum CodingKeys: String, CodingKey {
-    case key, enabled, variants, audience, type, rules, environments
+    case key, enabled, variants, audience, type, rules, environments, epoch
     case defaultVariant = "default_variant"
     case rolloutPct = "rollout_pct"
     case startAt = "start_at"
