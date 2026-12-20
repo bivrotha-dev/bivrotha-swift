@@ -6,6 +6,7 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ### Added
 
+- Exposure epoch (AJ-83): `Flag.epoch` (raised each time an experiment on the flag starts or resumes) is part of the exposure memory's key, so a new epoch sends each `$exposure` again.
 - `savedSearches()`, `saveSearch(id:_:)` and `removeSearch(id:)` list, save and remove the visitor's saved searches (standing queries, MK-43, `/v1/profiles/{subject}/standing-queries`); alerts need consent.
 - `SizeEntry` and `setSizes(_:)` write the `sizes` preference (PF-72, PF-P40): an entry per garment domain and sizing system; `system`, `scale`, `width` and `length` are left out when unset.
 - Paging and blending (RC-50, RC-58): `RecommendRequest.paging`, `cursor` and `mix` (`RecommendRequest.MixEntry`: strategy, share, itemId, itemIds, segmentId); `Recommendations.nextCursor`, `mix` (`Recommendations.Served`) and each `Item.strategy`. `recommendationPages(_:)` yields every page of one list up to 1000 items (an `AsyncThrowingStream`). A request with a `cursor` leaves the subject out, as the cursor already belongs to one person.

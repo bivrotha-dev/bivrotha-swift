@@ -71,6 +71,30 @@ final class PersonalizationTests: XCTestCase {
     XCTAssertEqual(names.filter { $0 == "$exposure" }.count, 1)
   }
 
+  // AJ-83: the epoch is part of the exposure memory's key: a raised epoch sends the exposure again
+  func testARaisedEpochSendsTheExposureAgainAndTheSameEpochDoesNot() async {
+    func doc(_ epoch: Int) -> String {
+      #"{"flags":[{"key":"checkout","enabled":true,"default_variant":"control","variants":[{"key":"treatment","weight":1}],"epoch":\#(epoch)}]}"#
+    }
+    let r = ReadEdge(), e = Edge()
+    r.routes["/v1/flags"] = doc(0)
+    let c = make(r, e)
+    await c.setConsent(.granted)
+    c.setPersonalization(true)
+    func exposures() -> Int {
+      e.bodies.flatMap { $0["events"]! }.map { $0["eventName"] as! String }.filter { $0 == "$exposure" }.count
+    }
+    for _ in 0..<2 { _ = await c.variant("checkout") }
+    XCTAssertEqual(exposures(), 1)
+    r.routes["/v1/flags"] = doc(1)
+    c.refreshFlags()
+    for _ in 0..<2 { _ = await c.variant("checkout") }
+    XCTAssertEqual(exposures(), 2)
+    c.refreshFlags()
+    for _ in 0..<2 { _ = await c.variant("checkout") }
+    XCTAssertEqual(exposures(), 2)
+  }
+
   func testFlagReadFailureReturnsFallback() async {
     let r = ReadEdge(), e = Edge()
     r.status = 500
