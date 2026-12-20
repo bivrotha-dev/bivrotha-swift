@@ -32,8 +32,13 @@ final class ErrorModelTests: XCTestCase {
       if let r = want["retryable"] as? Bool { XCTAssertEqual(err.retryable, r, name) }
       if want.keys.contains("retryAfter") { XCTAssertEqual(err.retryAfter, want["retryAfter"] as? Int, name) }
       if let code = want["code"] as? String {
-        guard let got = err.code else { XCTFail("\(name): no code"); continue }
-        XCTAssertEqual(got, code, name)
+        // a quota_exceeded answer is its own case; every other coded answer is .api, as before
+        if code == "quota_exceeded" {
+          guard case .quotaExceeded = err else { XCTFail("\(name): not .quotaExceeded"); continue }
+        } else {
+          guard case .api(_, let got, _, _) = err else { XCTFail("\(name): not .api"); continue }
+          XCTAssertEqual(got, code, name)
+        }
       }
     }
   }
