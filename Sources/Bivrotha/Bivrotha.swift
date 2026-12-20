@@ -1338,8 +1338,8 @@ public enum Flags {
       }
     }
     switch c.op {
-    case "exists": return actual != nil
-    case "not_exists": return actual == nil
+    case "exists", "known": return actual != nil
+    case "not_exists", "unknown": return actual == nil
     case "not_in", "neq": return actual.map { !anyIn($0) } ?? true
     default: break
     }
