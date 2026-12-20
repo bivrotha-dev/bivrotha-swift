@@ -41,6 +41,7 @@ public enum Routes {
   public static let whoami = "/v1/whoami"
   public static let profileContacts = "/v1/profiles/{subject}/contacts"
   public static let profileContact = "/v1/profiles/{subject}/contacts/{id}"
+  public static let importStatus = "/v1/import/status"
   public static let consentChange = "/v1/consent/changes/{changeId}"
   public static let handoffIssue = "/v1/handoff/issue"
   public static let handoffRedeem = "/v1/handoff/redeem"
