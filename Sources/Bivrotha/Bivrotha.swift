@@ -994,6 +994,8 @@ public struct RecommendRequest {
   /// Blend 2 to 5 strategies into one list (RC-58), interleaved by `share`. Not with `strategy`,
   /// `candidateIds` or `candidates`. The answer's strategy is `mix`.
   public var mix: [MixEntry]?
+  /// Paid candidates placed at fixed positions among the organic items (RC-69): `{candidates: [{id, bid}], positions, minRelevance, max}`. Placed items answer `sponsored: true` and reason `sponsored`; always show the Sponsored label.
+  public var sponsored: [String: Any]?
 
   /// One component of a `mix`: the shares are relative and normalised to sum to 1.
   public struct MixEntry {
@@ -1029,7 +1031,7 @@ public struct RecommendRequest {
       ("subject", subject), ("slot", slot), ("catalog", catalog), ("strategy", strategy), ("itemId", itemId),
       ("segmentId", segmentId), ("candidateIds", candidateIds), ("candidates", candidates), ("seenIds", seenIds), ("filters", filters),
       ("rules", rules), ("limit", limit), ("purpose", purpose), ("fields", fields),
-      ("paging", paging), ("cursor", cursor), ("mix", mix?.map { $0.body }),
+      ("paging", paging), ("cursor", cursor), ("mix", mix?.map { $0.body }), ("sponsored", sponsored),
     ]
     for (k, v) in pairs { if let v { b[k] = v } }
     return b
