@@ -883,7 +883,8 @@ public struct Recommendations: Decodable {
   }
 
   public struct Reason: Decodable, Equatable {
-    public var code, text, itemId: String?
+    /// `owner` is the followed owner behind a `followed_owner` reason.
+    public var code, text, itemId, owner: String?
   }
   public struct Item: Decodable {
     public var id: String
