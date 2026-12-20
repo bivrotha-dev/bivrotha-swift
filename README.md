@@ -104,7 +104,8 @@ let id = try eventIdFrom("orders", "shop-1", "o-1") // same UUIDv5 in every SDK;
 | Call                                                        | Edge route                               | Notes                                                                                         |
 | ----------------------------------------------------------- | ---------------------------------------- | --------------------------------------------------------------------------------------------- |
 | `profile(include:keys:explain:)`                            | `GET /v1/profiles/{subject}`             | nil without personalization consent                                                           |
-| `preferences()`, `setPreferences(_:)`, `clearPreferences()` | `/v1/profiles/{subject}/preferences`     | analytics consent is enough; `.null` clears a key                                             |
+| `preferences()`, `setPreferences(_:)`, `setSizes(_:)`, `clearPreferences()` | `/v1/profiles/{subject}/preferences`     | analytics consent is enough; `.null` clears a key                                             |
+| `savedSearches()`, `saveSearch(id:_:)`, `removeSearch(id:)` | `/v1/profiles/{subject}/standing-queries` | saved searches (MK-43); analytics consent is enough |
 | `messages(limit:)`, `markRead(_:)`                          | `/v1/profiles/{subject}/messages[/read]` | in-app journey messages; analytics consent is enough                                          |
 | `maxAccountsPerDevice:` (default 3)                         |                                          | an account past the cap gets a fresh anonymous id; the remote config value wins               |
 | `appId:` (default the main bundle id)                       |                                          | sent as `X-Bivrotha-App` on every request; a public source that lists app ids accepts the app |

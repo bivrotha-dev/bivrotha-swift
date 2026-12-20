@@ -6,6 +6,8 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ### Added
 
+- `savedSearches()`, `saveSearch(id:_:)` and `removeSearch(id:)` list, save and remove the visitor's saved searches (standing queries, MK-43, `/v1/profiles/{subject}/standing-queries`); alerts need consent.
+- `SizeEntry` and `setSizes(_:)` write the `sizes` preference (PF-72, PF-P40): an entry per garment domain and sizing system; `system`, `scale`, `width` and `length` are left out when unset.
 - Paging and blending (RC-50, RC-58): `RecommendRequest.paging`, `cursor` and `mix` (`RecommendRequest.MixEntry`: strategy, share, itemId, itemIds, segmentId); `Recommendations.nextCursor`, `mix` (`Recommendations.Served`) and each `Item.strategy`. `recommendationPages(_:)` yields every page of one list up to 1000 items (an `AsyncThrowingStream`). A request with a `cursor` leaves the subject out, as the cursor already belongs to one person.
 - App life-cycle events (EV-48): `autoLifecycle:` init option (default true). On UIKit the client sends `app_installed` on the first start of an install, `app_updated {previous_version, previous_build}` when the bundle's version or build changed (`trackInstallOrUpdate()`; the version is kept in `bvr_ver.json` once consent is granted), the cold `app_opened`, a warm one on each return to the foreground and `app_backgrounded`. `attachLifecycle()` called by the app replaces the automatic wiring.
 - `pushReceived(_:)` reports `push_received` and `pushOpened(_:action:)` reports `push_opened` then `app_opened {from: "push"}`, with the message, campaign and journey ids read from the notification (userInfo, response or request content).

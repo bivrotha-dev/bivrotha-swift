@@ -272,6 +272,43 @@ final class PersonalizationTests: XCTestCase {
     XCTAssertEqual(r.requests.last!.httpMethod, "PUT")
   }
 
+  func testSetSizesSendsEntriesWithoutUnsetKeys() async throws {
+    let r = ReadEdge(), e = Edge()
+    r.routes["/preferences"] = #"{"values":{}}"#
+    let c = make(r, e)
+    await c.setConsent(.granted)
+    _ = try await c.setSizes([
+      SizeEntry(domain: "shoes", value: "10.5", system: "us", scale: "mens"),
+      SizeEntry(domain: "tops", value: "M"),
+    ])
+    let req = r.requests.last!
+    XCTAssertEqual(req.httpMethod, "PUT")
+    let body = try JSONSerialization.jsonObject(with: req.httpBody!) as! [String: Any]
+    let values = body["values"] as! [String: Any]
+    let sizes = values["sizes"] as! [[String: Any]]
+    XCTAssertEqual(sizes.count, 2)
+    XCTAssertEqual(sizes[0]["system"] as? String, "us")
+    XCTAssertEqual(sizes[0]["scale"] as? String, "mens")
+    XCTAssertEqual(Set(sizes[1].keys), ["domain", "value"])
+  }
+
+  func testSavedSearchesListSaveRemove() async throws {
+    let r = ReadEdge(), e = Edge()
+    r.routes["/standing-queries"] = #"{"queries":[{"id":"coats","alerts":"instant"}]}"#
+    let c = make(r, e)
+    await c.setConsent(.granted)
+    let list = try await c.savedSearches()
+    XCTAssertEqual(list.first?["id"] as? String, "coats")
+    _ = try await c.saveSearch(id: "coats", ["query": "wool coat", "alerts": "daily"])
+    var req = r.requests.last!
+    XCTAssertEqual(req.httpMethod, "PUT")
+    XCTAssertTrue(req.url!.path.hasSuffix("/standing-queries/coats"))
+    XCTAssertEqual((try JSONSerialization.jsonObject(with: req.httpBody!) as! [String: Any])["alerts"] as? String, "daily")
+    _ = try await c.removeSearch(id: "coats")
+    req = r.requests.last!
+    XCTAssertEqual(req.httpMethod, "DELETE")
+  }
+
   func testCandidatesAndRemoved() throws {
     var q = RecommendRequest()
     q.candidates = [["id": "n", "brand": "Nike", "size": 10.5]]

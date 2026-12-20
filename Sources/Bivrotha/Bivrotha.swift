@@ -722,6 +722,27 @@ public final class Bivrotha {
     try await prefs("PUT", try JSONEncoder().encode(["values": values]))
   }
 
+  /// Sets the `sizes` preference: the person's sizes per garment domain and sizing system.
+  public func setSizes(_ sizes: [SizeEntry]) async throws -> [String: Any]? {
+    try await setPreferences(["sizes": .array(sizes.map(\.json))])
+  }
+
+  /// The user's saved searches (MK-43): standing queries that alert them to new and back-in-stock
+  /// items, oldest first. Empty without consent.
+  public func savedSearches() async throws -> [[String: Any]] {
+    let j = try await standing("GET", nil, nil)
+    return (j?["queries"] as? [[String: Any]]) ?? []
+  }
+
+  /// Saves a search (creates or replaces `id`): `{catalog?, query?, filters?, alerts?: instant|daily|never}`,
+  /// a text or at least one filter.
+  public func saveSearch(id: String, _ search: [String: Any]) async throws -> [String: Any]? {
+    try await standing("PUT", id, try JSONSerialization.data(withJSONObject: search))
+  }
+
+  /// Removes a saved search and the alerts it had not yet sent.
+  public func removeSearch(id: String) async throws -> [String: Any]? { try await standing("DELETE", id, nil) }
+
   /// Clears every stated preference.
   public func clearPreferences() async throws -> [String: Any]? { try await prefs("DELETE", nil) }
 
@@ -768,6 +789,26 @@ public final class Bivrotha {
     guard consent == .granted else { return nil }
     var c = URLComponents(string: endpoint)!
     c.percentEncodedPath += "/v1/profiles/\(subjectPath)/preferences"
+    c.queryItems = [URLQueryItem(name: "k", value: propertyKey)]
+    var req = URLRequest(url: c.url!)
+    req.httpMethod = method
+    if let body {
+      req.setValue("application/json", forHTTPHeaderField: "content-type")
+      req.httpBody = body
+    }
+    let (d, r) = try await fetcher(withVisitor(req))
+    guard (200..<300).contains(r.statusCode) else { throw BivrothaError.status(r.statusCode) }
+    return try JSONSerialization.jsonObject(with: d) as? [String: Any]
+  }
+
+  private func standing(_ method: String, _ id: String?, _ body: Data?) async throws -> [String: Any]? {
+    guard consent == .granted else { return nil }
+    var c = URLComponents(string: endpoint)!
+    c.percentEncodedPath += "/v1/profiles/\(subjectPath)/standing-queries"
+    if let id {
+      c.percentEncodedPath += "/" + (id.addingPercentEncoding(
+        withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? "")
+    }
     c.queryItems = [URLQueryItem(name: "k", value: propertyKey)]
     var req = URLRequest(url: c.url!)
     req.httpMethod = method
@@ -884,6 +925,35 @@ public final class Bivrotha {
     }
     sessionAt = now
     return sessionIdValue
+  }
+}
+
+/// One entry of the `sizes` preference (PF-72): a size in one garment domain. At most 100
+/// entries, none twice. `domain` is shoes (or footwear), tops, bottoms, dresses or outerwear;
+/// `value` is the size as written in its system (1 to 32 characters); `system` is us, uk, eu, fr,
+/// it, jp, au, intl, alpha, cm, in or mondopoint (without one the catalog's or org's system is
+/// assumed); `scale` is mens, womens, kids or unisex. `width` and `length` are kept, not compared.
+public struct SizeEntry: Equatable {
+  public var domain: String
+  public var value: String
+  public var system: String?
+  public var scale: String?
+  public var width: String?
+  public var length: String?
+
+  public init(domain: String, value: String, system: String? = nil, scale: String? = nil,
+              width: String? = nil, length: String? = nil) {
+    self.domain = domain; self.value = value; self.system = system; self.scale = scale
+    self.width = width; self.length = length
+  }
+
+  var json: JSONValue {
+    var o: [String: JSONValue] = ["domain": .string(domain), "value": .string(value)]
+    if let system { o["system"] = .string(system) }
+    if let scale { o["scale"] = .string(scale) }
+    if let width { o["width"] = .string(width) }
+    if let length { o["length"] = .string(length) }
+    return .object(o)
   }
 }
 
