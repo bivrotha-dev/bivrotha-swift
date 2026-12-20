@@ -32,7 +32,7 @@ final class ErrorModelTests: XCTestCase {
       if let r = want["retryable"] as? Bool { XCTAssertEqual(err.retryable, r, name) }
       if want.keys.contains("retryAfter") { XCTAssertEqual(err.retryAfter, want["retryAfter"] as? Int, name) }
       if let code = want["code"] as? String {
-        guard case .api(_, let got, _, _) = err else { XCTFail("\(name): not .api"); continue }
+        guard let got = err.code else { XCTFail("\(name): no code"); continue }
         XCTAssertEqual(got, code, name)
       }
     }
@@ -65,5 +65,26 @@ final class ErrorModelTests: XCTestCase {
     let second = sends
     await c.flush()
     XCTAssertEqual(sends, second)
+  }
+
+  /// OP-45: a 429 quota_exceeded is never retried and exposes the quota; rate_limited is retried.
+  func testQuotaExceededIsNotRetriedAndExposesTheQuota() {
+    let body = #"{"error":"quota_exceeded","meter":"accepted_events","scope":"plan","limit":100000,"used":100000,"resetsAt":"2027-01-01T00:00:00Z","upgradeUrl":"https://app.bivrotha.com/billing?orgId=o1","retryable":false,"retryAfter":1080000}"#
+    let err = BivrothaError.failure(status: 429, body: Data(body.utf8), retryAfterHeader: "1080000")
+    guard case .quotaExceeded(let q) = err else { return XCTFail("not .quotaExceeded: \(err)") }
+    XCTAssertEqual(q.meter, "accepted_events")
+    XCTAssertEqual(q.scope, "plan")
+    XCTAssertEqual(q.limit, 100000)
+    XCTAssertEqual(q.used, 100000)
+    XCTAssertEqual(q.resetsAt, "2027-01-01T00:00:00Z")
+    XCTAssertEqual(q.upgradeUrl, "https://app.bivrotha.com/billing?orgId=o1")
+    XCTAssertEqual(err.retryAfter, 1080000)
+    XCTAssertFalse(err.retryable)
+    // an older server's body does not say retryable: false
+    let old = BivrothaError.failure(status: 429, body: Data(#"{"error":"quota_exceeded"}"#.utf8), retryAfterHeader: nil)
+    XCTAssertFalse(old.retryable)
+    let rl = BivrothaError.failure(status: 429, body: Data(#"{"error":"rate_limited"}"#.utf8), retryAfterHeader: nil)
+    XCTAssertTrue(rl.retryable)
+    if case .quotaExceeded = rl { XCTFail("rate_limited is not a quota stop") }
   }
 }

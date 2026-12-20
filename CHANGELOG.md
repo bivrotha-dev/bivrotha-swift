@@ -6,6 +6,9 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ### Added
 
+- `BivrothaError.quotaExceeded(QuotaExceeded)` (OP-45): a 429 `quota_exceeded` is never retried, even when the body
+  lacks `retryable: false`; the queue is kept and nothing is sent until `resetsAt`. `QuotaExceeded` exposes `meter`,
+  `scope`, `limit`, `used`, `resetsAt` and `upgradeUrl`; `BivrothaError.code` is new.
 - `eventIdFrom(_:_:)` / `eventIdFrom(_:parts:)`: deterministic UUIDv5 event ids (EV-18), the same value in every SDK (shared `eventIdFrom` vectors).
 - Batch-level defaults (EV-20): a flush sends `{events, defaults}` with the fields every event shares hoisted once and one `sentAt` stamped when the batch is sent; `toWireBatch(_:sentAt:)` is public. The offline queue format is unchanged and older queue files still send.
 - W3C trace context (DX-107): `traceparent:` init option (a function, called once per event) and `track(_:_:traceparent:)`; a valid value is sent as the event's `traceparent`, an invalid or throwing one is not; `validTraceparent(_:)`.

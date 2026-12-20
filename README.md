@@ -101,7 +101,8 @@ let s = try await bv.lookalikeScore(seed: "best_customers", options: ["subject":
 ```
 
 A public key naming a known user without a valid visitor token throws
-`BivrothaError.api(status: 403, code: "server_only")`.
+`BivrothaError.api(status: 403, code: "server_only")`. A 429 `quota_exceeded` is never retried: it is
+`BivrothaError.quotaExceeded(q)` with `q.meter`, `q.scope`, `q.limit`, `q.used`, `q.resetsAt` and `q.upgradeUrl`.
 
 ## Compatibility and support
 

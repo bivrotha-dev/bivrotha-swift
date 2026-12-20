@@ -360,6 +360,13 @@ public final class Bivrotha {
         // An answer that is not retryable (the body says so; else a 4xx other than 408/429) is permanent: drop it.
         let err = BivrothaError.failure(
           status: res.statusCode, body: body, retryAfterHeader: res.value(forHTTPHeaderField: "Retry-After"))
+        // a quota stop keeps the queue and sends nothing until the meter resets, no retry before then
+        if case .quotaExceeded(let q) = err {
+          let until = q.resetsAt.flatMap { ISO8601DateFormatter().date(from: $0) }
+            ?? q.retryAfter.map { Date().addingTimeInterval(Double($0)) }
+          if let until { lock.withLock { retryNotBefore = until } }
+          return
+        }
         // a refusal of the write proof keeps the events for the next flush (EV-23)
         if res.statusCode < 400 || err.retryable || (visitorTokenProvider != nil && Bivrotha.visitorRefused(body, res)) {
           if let w = err.retryAfter { lock.withLock { retryNotBefore = Date().addingTimeInterval(Double(w)) } }
@@ -776,11 +783,35 @@ public enum JSONValue: Codable, Equatable {
   }
 }
 
+/// 429 `quota_exceeded` (OP-45): the plan's quota on `meter` is used up until `resetsAt` (RFC 3339).
+/// `scope` is `plan` or `dev_allowance`. Never retried; `retryAfter` is the seconds to the reset.
+public struct QuotaExceeded: Equatable {
+  public let status: Int
+  public let meter: String?
+  public let scope: String?
+  public let limit: Int?
+  public let used: Int?
+  public let resetsAt: String?
+  public let upgradeUrl: String?
+  public let retryAfter: Int?
+}
+
 /// `.api` carries the edge's error code, e.g. 403 `server_only` (a public key named a known user),
 /// and the body's `retryable` (else true for 408, 429, 5xx) and `retryAfter` (body, else the
 /// Retry-After header, in seconds).
 public enum BivrothaError: Error, Equatable {
   case status(Int), invalid(String), api(status: Int, code: String, retryable: Bool = false, retryAfter: Int? = nil)
+  /// A 429 `quota_exceeded`: never retried, even when an older server's body lacks `retryable: false`.
+  case quotaExceeded(QuotaExceeded)
+
+  /// The API error code of `.api` and `.quotaExceeded`; nil for `.status` and `.invalid`.
+  public var code: String? {
+    switch self {
+    case .api(_, let c, _, _): return c
+    case .quotaExceeded: return "quota_exceeded"
+    case .status, .invalid: return nil
+    }
+  }
 
   /// The error for a non-2xx answer: `.api` when the body names a code, else `.status`.
   static func failure(status: Int, body: Data, retryAfterHeader: String?) -> BivrothaError {
@@ -788,6 +819,12 @@ public enum BivrothaError: Error, Equatable {
     guard let code = obj?["error"] as? String else { return .status(status) }
     let byStatus = status == 408 || status == 429 || status >= 500
     let wait = [obj?["retryAfter"] as? Int, retryAfterHeader.flatMap { Int($0) }].compactMap { $0 }.first { $0 > 0 }
+    if status == 429 && code == "quota_exceeded" {
+      return .quotaExceeded(QuotaExceeded(
+        status: status, meter: obj?["meter"] as? String, scope: obj?["scope"] as? String,
+        limit: (obj?["limit"] as? NSNumber)?.intValue, used: (obj?["used"] as? NSNumber)?.intValue,
+        resetsAt: obj?["resetsAt"] as? String, upgradeUrl: obj?["upgradeUrl"] as? String, retryAfter: wait))
+    }
     return .api(status: status, code: code, retryable: obj?["retryable"] as? Bool ?? byStatus, retryAfter: wait)
   }
 
@@ -795,12 +832,13 @@ public enum BivrothaError: Error, Equatable {
     switch self {
     case .api(_, _, let r, _): return r
     case .status(let s): return s == 408 || s == 429 || s >= 500
-    case .invalid: return false
+    case .invalid, .quotaExceeded: return false
     }
   }
 
   public var retryAfter: Int? {
     if case .api(_, _, _, let w) = self { return w }
+    if case .quotaExceeded(let q) = self { return q.retryAfter }
     return nil
   }
 }
