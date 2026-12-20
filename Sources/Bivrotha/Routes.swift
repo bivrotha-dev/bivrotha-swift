@@ -44,6 +44,7 @@ public enum Routes {
   public static let whoami = "/v1/whoami"
   public static let profileWearers = "/v1/profiles/{subject}/wearers"
   public static let profileWearer = "/v1/profiles/{subject}/wearers/{wearer}"
+  public static let profileNextQuestions = "/v1/profiles/{subject}/next-questions"
   public static let profileFixtures = "/v1/profiles/fixtures"
   public static let profileWhyNot = "/v1/profiles/{subject}/why-not"
   public static let recommendBatch = "/v1/recommend/batch"
