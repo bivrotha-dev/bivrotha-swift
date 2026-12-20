@@ -52,6 +52,7 @@ public final class Bivrotha {
   private let visitorTokenProvider: ((String) async -> String?)?
   private var providedToken: String?
   private var screenName: String?
+  private var lastPush: (token: String, provider: String)?
   private var flagDoc: [String: Flag]?
   private var flagEnv: String?
   private var exposed = Set<String>()
@@ -188,7 +189,25 @@ public final class Bivrotha {
 
   /// Records the APNs device token (hex) so journeys can reach this install; sent only after consent.
   public func setPushToken(_ token: String, provider: String = "apns") async {
+    lock.withLock { lastPush = (token, provider) }
     await track("$push_token", ["provider": .string(provider), "token": .string(token)])
+  }
+
+  /// Switches the token last given to `setPushToken` off (false) or on (true); the token is kept. Nothing is sent before a token was registered.
+  public func setPushSubscribed(_ subscribed: Bool) async {
+    guard let last = lock.withLock({ lastPush }) else { return }
+    await track("$push_token", ["provider": .string(last.provider), "token": .string(last.token), "subscribed": .bool(subscribed)])
+  }
+
+  /// Reports `push_opened` from the notification's userInfo (the keys Bivrotha put there). Returns false, sending nothing, for a notification Bivrotha did not send.
+  @discardableResult
+  public func trackPushOpened(_ userInfo: [AnyHashable: Any]) async -> Bool {
+    guard let id = userInfo["bivrotha_message_id"] as? String else { return false }
+    var a: [String: JSONValue] = ["message_id": .string(id)]
+    if let j = userInfo["journey_id"] as? String { a["journey_id"] = .string(j) }
+    if let s = userInfo["step"] as? String { a["step"] = .string(s) }
+    await track("push_opened", a)
+    return true
   }
 
   /// Tracks `deep_link_opened` with utm_* attribution; the rest of the query is never sent.
