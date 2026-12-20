@@ -40,6 +40,7 @@ public enum Routes {
   public static let aliasBatch = "/v1/alias/batch"
   public static let predictionScoresLookup = "/v1/predictions/scores/lookup"
   public static let whoami = "/v1/whoami"
+  public static let recommendBatch = "/v1/recommend/batch"
   public static let profileContacts = "/v1/profiles/{subject}/contacts"
   public static let profileContact = "/v1/profiles/{subject}/contacts/{id}"
   public static let importStatus = "/v1/import/status"
