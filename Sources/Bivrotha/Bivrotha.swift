@@ -571,10 +571,37 @@ public final class Bivrotha {
     var req = URLRequest(url: c.url!)
     req.httpMethod = "POST"
     req.setValue("application/json", forHTTPHeaderField: "content-type")
-    req.httpBody = try JSONSerialization.data(withJSONObject: q.body(subject: personal ? subjectId : nil))
+    // a cursor continues its list: the person is the one it was issued for
+    req.httpBody = try JSONSerialization.data(withJSONObject: q.body(subject: personal && q.cursor == nil ? subjectId : nil))
     let (d, r) = try await fetcher(req)
     guard (200..<300).contains(r.statusCode) else { throw BivrothaError.status(r.statusCode) }
     return try JSONDecoder().decode(Recommendations.self, from: d)
+  }
+
+  /// Pages through one ranked list (RC-50): sends `q` with `paging: true`, then each page's
+  /// `nextCursor` (with `limit` and `fields`), and yields every page until the last. `limit` (1 to
+  /// 100) is the page size, so a list reaches up to 1000 items.
+  public func recommendationPages(_ q: RecommendRequest = RecommendRequest()) -> AsyncThrowingStream<Recommendations, Error> {
+    AsyncThrowingStream { out in
+      let task = Task {
+        do {
+          var first = q
+          first.paging = true
+          first.cursor = nil
+          var page = try await self.recommendations(first)
+          out.yield(page)
+          while let next = page.nextCursor {
+            var r = RecommendRequest(limit: q.limit)
+            r.cursor = next
+            r.fields = q.fields
+            page = try await self.recommendations(r)
+            out.yield(page)
+          }
+          out.finish()
+        } catch { out.finish(throwing: error) }
+      }
+      out.onTermination = { _ in task.cancel() }
+    }
   }
 
   /// The same call as `recommendations(_:)`, under its earlier name.
@@ -957,6 +984,40 @@ public struct RecommendRequest {
   /// Sent as-is: see docs/recommendations.md section 6.
   public var filters, rules: [String: Any]?
   public var limit: Int?
+  /// `true` stores the whole ranked list (up to 1000 items) for 30 minutes after its last read and
+  /// answers `nextCursor` (RC-50); send it as `cursor` for the next page, or use `recommendationPages`.
+  /// Not with `candidateIds`, `candidates` or a `mix`.
+  public var paging: Bool?
+  /// The `nextCursor` of an earlier paged answer: the next `limit` items of the same list. Only `limit`
+  /// and `fields` may accompany it; an expired list answers 410 `cursor_expired`.
+  public var cursor: String?
+  /// Blend 2 to 5 strategies into one list (RC-58), interleaved by `share`. Not with `strategy`,
+  /// `candidateIds` or `candidates`. The answer's strategy is `mix`.
+  public var mix: [MixEntry]?
+
+  /// One component of a `mix`: the shares are relative and normalised to sum to 1.
+  public struct MixEntry {
+    public var strategy: String
+    /// Greater than 0.
+    public var share: Double
+    /// Anchor item of this component alone.
+    public var itemId: String?
+    /// Anchor items of this component alone (at most 50).
+    public var itemIds: [String]?
+    /// Segment of this component alone (popular_in_segment).
+    public var segmentId: String?
+    public init(strategy: String, share: Double, itemId: String? = nil, itemIds: [String]? = nil, segmentId: String? = nil) {
+      self.strategy = strategy; self.share = share; self.itemId = itemId; self.itemIds = itemIds; self.segmentId = segmentId
+    }
+    var body: [String: Any] {
+      var b: [String: Any] = ["strategy": strategy, "share": share]
+      if let itemId { b["itemId"] = itemId }
+      if let itemIds { b["itemIds"] = itemIds }
+      if let segmentId { b["segmentId"] = segmentId }
+      return b
+    }
+  }
+
   public init(slot: String? = nil, catalog: String? = nil, strategy: String? = nil, itemId: String? = nil,
               limit: Int? = nil) {
     self.slot = slot; self.catalog = catalog; self.strategy = strategy; self.itemId = itemId; self.limit = limit
@@ -968,6 +1029,7 @@ public struct RecommendRequest {
       ("subject", subject), ("slot", slot), ("catalog", catalog), ("strategy", strategy), ("itemId", itemId),
       ("segmentId", segmentId), ("candidateIds", candidateIds), ("candidates", candidates), ("seenIds", seenIds), ("filters", filters),
       ("rules", rules), ("limit", limit), ("purpose", purpose), ("fields", fields),
+      ("paging", paging), ("cursor", cursor), ("mix", mix?.map { $0.body }),
     ]
     for (k, v) in pairs { if let v { b[k] = v } }
     return b
@@ -982,6 +1044,19 @@ public struct Recommendations: Decodable {
   public var items: [Item]
   /// Re-rank mode: candidates you sent that were left out, and why (seen, viewed, purchased, ...).
   public var removed: [Removed]? = nil
+  /// Paged answers (RC-50): the cursor of the next page (send it as `cursor`); nil on the last page.
+  public var nextCursor: String? = nil
+  /// Blended answers (RC-58): how many items each component served.
+  public var mix: [Served]? = nil
+
+  /// What one component of a blended answer served.
+  public struct Served: Decodable, Equatable {
+    public var strategy: String
+    public var share: Double
+    public var served: Int
+    /// Why it served nothing: `no_subject`, `no_consent`, `cold_start`, `unknown_item` ...
+    public var fallback: String?
+  }
 
   public struct Removed: Decodable, Equatable {
     public var id, reason: String
@@ -996,8 +1071,10 @@ public struct Recommendations: Decodable {
     public var score: Double
     public var reason: Reason?
     public var title, url, image, currency: String?
+    /// Blended answers (RC-58): the component (strategy) that supplied this item.
+    public var strategy: String?
     public var price: Double?
-    enum K: String, CodingKey { case id, itemId, score, reason, title, url, image, currency, price }
+    enum K: String, CodingKey { case id, itemId, score, reason, title, url, image, currency, price, strategy }
     public init(from d: Decoder) throws {
       let c = try d.container(keyedBy: K.self)
       id = try c.decodeIfPresent(String.self, forKey: .id) ?? c.decode(String.self, forKey: .itemId)
@@ -1008,6 +1085,7 @@ public struct Recommendations: Decodable {
       image = try c.decodeIfPresent(String.self, forKey: .image)
       currency = try c.decodeIfPresent(String.self, forKey: .currency)
       price = try c.decodeIfPresent(Double.self, forKey: .price)
+      strategy = try c.decodeIfPresent(String.self, forKey: .strategy)
     }
   }
 
@@ -1019,7 +1097,7 @@ public struct Recommendations: Decodable {
     self.variant = variant; self.personalized = personalized
   }
 
-  enum K: String, CodingKey { case recId, strategy, fallback, variant, personalized, items, removed }
+  enum K: String, CodingKey { case recId, strategy, fallback, variant, personalized, items, removed, nextCursor, mix }
   public init(from d: Decoder) throws {
     let c = try d.container(keyedBy: K.self)
     recId = try c.decodeIfPresent(String.self, forKey: .recId)
@@ -1029,6 +1107,8 @@ public struct Recommendations: Decodable {
     personalized = try c.decodeIfPresent(Bool.self, forKey: .personalized)
     items = try c.decodeIfPresent([Item].self, forKey: .items) ?? []
     removed = try c.decodeIfPresent([Removed].self, forKey: .removed)
+    nextCursor = try c.decodeIfPresent(String.self, forKey: .nextCursor)
+    mix = try c.decodeIfPresent([Served].self, forKey: .mix)
   }
 }
 

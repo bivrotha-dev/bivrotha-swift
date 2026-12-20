@@ -32,6 +32,10 @@ let interests = try await bvr.features(["affinity:*", "intent"])
 let ranked = try await bvr.recommend(candidateIds: ["l_1", "l_2"], limit: 2)
 // The one recommend body (docs/recommendations.md). Non-personal until personalization is on.
 let recs = try await bvr.recommend(RecommendRequest(slot: "home"))
+// Page through one list (up to 1000 items), or blend 2 to 5 strategies:
+var grid = RecommendRequest(slot: "grid", limit: 20)
+for try await page in bvr.recommendationPages(grid) { render(page.items) }   // paging: true, then each nextCursor
+grid.mix = [.init(strategy: "for_you", share: 3), .init(strategy: "newest", share: 1)] // item.strategy names the component
 // recs.recId goes on recommendation_shown / clicked; each item has id, score, reason, title, price
 ```
 
