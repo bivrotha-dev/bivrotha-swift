@@ -53,6 +53,14 @@ public final class Bivrotha {
   private var providedToken: String?
   private var screenName: String?
   private var lastPush: (token: String, provider: String)?
+  /// App life-cycle events the SDK sends itself (EV-48); false leaves them to `attachLifecycle` and the manual calls.
+  public let autoLifecycle: Bool
+  /// The version seen at start that is not stored yet (consent was not granted when it was seen).
+  private var pendingVersion: (version: String, build: String)?
+  // internal: Lifecycle.swift keeps the one wiring a client has and its single cold app_opened
+  var lifecycleObservers: [(NotificationCenter, NSObjectProtocol)] = []
+  var coldOpened = false
+  func withLifecycleState<T>(_ f: () -> T) -> T { lock.withLock(f) }
   private var flagDoc: [String: Flag]?
   private var flagEnv: String?
   private var exposed = Set<String>()
@@ -85,8 +93,9 @@ public final class Bivrotha {
     maxAccountsPerDevice: Int = 3, batchTransport: Fetcher? = nil, appId: String? = nil,
     host: HostInfo? = nil, sessionTimeoutSeconds: Int = 1800, sessionId: (() -> String)? = nil,
     traceparent: (() throws -> String?)? = nil, now: (() -> Date)? = nil,
-    visitorTokenProvider: ((String) async -> String?)? = nil
+    visitorTokenProvider: ((String) async -> String?)? = nil, autoLifecycle: Bool = true
   ) {
+    self.autoLifecycle = autoLifecycle
     self.visitorTokenProvider = visitorTokenProvider
     // Typed app context (EV-21): what the platform says about the app and device, or the host's own.
     self.hostContext = (host ?? HostInfo.current()).context
@@ -134,12 +143,16 @@ public final class Bivrotha {
     if let bt = batchTransport { self.sender = { req in try await bt(tagged(req)) } }
     else if transport != nil { self.sender = { req in (Data(), try await send(tagged(req))) } }
     else { self.sender = tf }
+    #if canImport(UIKit) && !os(watchOS)
+    if autoLifecycle && !secret { startAutoLifecycle() }
+    #endif
   }
 
   private var queueFile: URL { dir.appendingPathComponent("bvr_q.json") }
   private var idFile: URL { dir.appendingPathComponent("bvr_aid") }
   private var pzFile: URL { dir.appendingPathComponent("bvr_pz") }
   private var accFile: URL { dir.appendingPathComponent("bvr_acc.json") }
+  private var verFile: URL { dir.appendingPathComponent("bvr_ver.json") }
 
   public var consent: ConsentStatus { lock.withLock { status } }
   public var personalization: Bool { lock.withLock { personalizationOn } }
@@ -155,6 +168,7 @@ public final class Bivrotha {
       if FileManager.default.fileExists(atPath: pzFile.path) { lock.withLock { personalizationOn = true } }
       let pending: [Wire] = lock.withLock { let m = mem; mem = []; return m }
       save(load() + pending)
+      storeVersion()
       await flush()
     } else if s != .granted && was == .granted {
       lock.withLock { mem = []; personalizationOn = false; flagDoc = nil }
@@ -162,6 +176,8 @@ public final class Bivrotha {
       try? FileManager.default.removeItem(at: idFile)
       try? FileManager.default.removeItem(at: pzFile)
       try? FileManager.default.removeItem(at: accFile)
+      try? FileManager.default.removeItem(at: verFile)
+      lock.withLock { pendingVersion = nil }
       // revoke notice carries no profile data and is never stored
       _ = try? await post([lock.withLock { make("consent.revoke", [:], nil, nil) }])
     }
@@ -208,6 +224,95 @@ public final class Bivrotha {
     if let s = userInfo["step"] as? String { a["step"] = .string(s) }
     await track("push_opened", a)
     return true
+  }
+
+  /// The notification's data object in the shapes the push APIs hand over (the userInfo itself, a
+  /// response, a request's content ...): the first dictionary that holds `bivrotha_message_id`.
+  static func pushData(_ p: Any?) -> [AnyHashable: Any]? {
+    var queue: [Any?] = [p]
+    var i = 0
+    while i < queue.count && i < 8 {
+      defer { i += 1 }
+      guard let d = queue[i] as? [AnyHashable: Any] else { continue }
+      if d["bivrotha_message_id"] is String { return d }
+      for k in ["data", "userInfo", "response", "notification", "request", "content"] { queue.append(d[k]) }
+    }
+    return nil
+  }
+
+  /// The ids Bivrotha attached to a notification, as the attributes the push events carry.
+  private static func pushAttrs(_ d: [AnyHashable: Any]) -> [String: JSONValue] {
+    var a: [String: JSONValue] = ["message_id": .string(d["bivrotha_message_id"] as? String ?? "")]
+    for k in ["campaign_id", "journey_id"] { if let v = d[k] as? String, !v.isEmpty { a[k] = .string(v) } }
+    return a
+  }
+
+  /// Reports that a notification reached the device: `push_received` with the message, campaign and
+  /// journey ids Bivrotha put in its data (`channel: "push"`). Pass the userInfo, or a notification
+  /// or response holding it. Returns false, sending nothing, for a notification Bivrotha did not send.
+  @discardableResult
+  public func pushReceived(_ payload: Any?) async -> Bool {
+    guard let d = Bivrotha.pushData(payload) else { return false }
+    var a = Bivrotha.pushAttrs(d)
+    a["channel"] = .string("push")
+    await track("push_received", a)
+    return true
+  }
+
+  /// Reports that the person opened the app from a notification: `push_opened` with the message,
+  /// campaign and journey ids (and `action` when one of its buttons was pressed), then `app_opened`
+  /// with `from: "push"`. Returns false, sending nothing, for a notification Bivrotha did not send.
+  @discardableResult
+  public func pushOpened(_ payload: Any?, action: String? = nil) async -> Bool {
+    guard let d = Bivrotha.pushData(payload) else { return false }
+    var a = Bivrotha.pushAttrs(d)
+    if let action, !action.isEmpty { a["action"] = .string(action) }
+    await track("push_opened", a)
+    await track("app_opened", ["from": .string("push")])
+    return true
+  }
+
+  /// First start of this install -> `app_installed`; a different version or build than the last
+  /// start -> `app_updated {previous_version, previous_build}`. The version and build default to the
+  /// app's bundle (`host`) and are kept in the SDK's directory once consent is granted (until then
+  /// in memory). Returns "installed", "updated" or nil.
+  @discardableResult
+  public func trackInstallOrUpdate(version: String? = nil, build: String? = nil) async -> String? {
+    func text(_ v: JSONValue?) -> String { if case .string(let s)? = v { return s }; return "" }
+    var app: [String: JSONValue] = [:]
+    if case .object(let a)? = hostContext["app"] { app = a }
+    let ver = version ?? text(app["version"])
+    let bld = build ?? text(app["build"])
+    if ver.isEmpty && bld.isEmpty { return nil } // nothing to compare: say nothing
+    let last = (try? Data(contentsOf: verFile)).flatMap { try? JSONDecoder().decode([String: String].self, from: $0) }
+    var sent: String?
+    if let last {
+      if (last["version"] ?? "") != ver || (last["build"] ?? "") != bld {
+        var a: [String: JSONValue] = [:]
+        if let v = last["version"], !v.isEmpty { a["previous_version"] = .string(v) }
+        if let b = last["build"], !b.isEmpty { a["previous_build"] = .string(b) }
+        await track("app_updated", a)
+        sent = "updated"
+      }
+    } else {
+      await track("app_installed")
+      sent = "installed"
+    }
+    lock.withLock { pendingVersion = (ver, bld) }
+    storeVersion()
+    return sent
+  }
+
+  /// Writes the version seen at start once consent is granted.
+  private func storeVersion() {
+    let p: (version: String, build: String)? = lock.withLock {
+      guard status == .granted, let p = pendingVersion else { return nil }
+      pendingVersion = nil
+      return p
+    }
+    guard let p else { return }
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    if let d = try? JSONEncoder().encode(["version": p.version, "build": p.build]) { try? d.write(to: verFile, options: .atomic) }
   }
 
   /// Tracks `deep_link_opened` with utm_* attribution; the rest of the query is never sent.

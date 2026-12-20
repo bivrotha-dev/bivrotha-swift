@@ -47,6 +47,19 @@ await bvr.alias(previousAnonId)
 try await bvr.refreshConfig()                // enabled: false stops all tracking
 ```
 
+With `autoLifecycle: true` (the default) UIKit apps need no call: the client sends `app_installed` /
+`app_updated {previous_version, previous_build}` (from `CFBundleShortVersionString` and `CFBundleVersion`,
+kept in the SDK's directory once consent is granted), the cold `app_opened`, a warm one on each foreground
+and `app_backgrounded`. Pass `autoLifecycle: false` to send them yourself.
+
+```swift
+await bvr.pushReceived(notification.request.content.userInfo)             // push_received
+await bvr.pushOpened(response.notification.request.content.userInfo,       // push_opened, then
+                     action: response.actionIdentifier)                    // app_opened {from: "push"}
+```
+
+Both return false and send nothing for a notification Bivrotha did not send.
+
 On other platforms call `appOpened(cold:)` and `appBackgrounded()` from your own lifecycle hooks.
 
 ### Context, sessions, trace and deterministic ids
