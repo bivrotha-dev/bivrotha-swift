@@ -6,6 +6,7 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ### Added
 
+- The complements strategy (RC-63, RC-P29, complete the look): `RecommendQuery(strategy: "complements", itemId: ...)` with `rules: ["complements": ["weights": [...]]]` is sent as-is, an item's reason code is `complements`, and an anchor with no complement category answers fallback `no_complements`. Covered by the shared recommend conformance case.
 - `savedSearches()`, `saveSearch(id:_:)` and `removeSearch(id:)` list, save and remove the visitor's saved searches (standing queries, MK-43, `/v1/profiles/{subject}/standing-queries`); alerts need consent.
 - `SizeEntry` and `setSizes(_:)` write the `sizes` preference (PF-72, PF-P40): an entry per garment domain and sizing system; `system`, `scale`, `width` and `length` are left out when unset.
 - Paging and blending (RC-50, RC-58): `RecommendRequest.paging`, `cursor` and `mix` (`RecommendRequest.MixEntry`: strategy, share, itemId, itemIds, segmentId); `Recommendations.nextCursor`, `mix` (`Recommendations.Served`) and each `Item.strategy`. `recommendationPages(_:)` yields every page of one list up to 1000 items (an `AsyncThrowingStream`). A request with a `cursor` leaves the subject out, as the cursor already belongs to one person.
