@@ -88,10 +88,11 @@ final class LookalikeTests: XCTestCase {
       for k in ["catalog", "candidates", "limit"] {
         XCTAssertEqual(sent[k] as? NSObject, want[k] as? NSObject, "\(name): \(k)")
       }
-      let removed = ((c["result"] as! [String: Any])["removed"] as! [[String: String]])
-        .map { Recommendations.Removed(id: $0["id"]!, reason: $0["reason"]!) }
-      XCTAssertEqual(out.removed, removed, name)
       let result = c["result"] as! [String: Any]
+      // most cases of the section do not name `removed`; the ones that do pin it
+      if let rows = result["removed"] as? [[String: String]] {
+        XCTAssertEqual(out.removed, rows.map { Recommendations.Removed(id: $0["id"]!, reason: $0["reason"]!) }, name)
+      }
       XCTAssertEqual(out.recId, result["recId"] as? String, name)
       XCTAssertEqual(out.strategy, result["strategy"] as? String, name)
       XCTAssertEqual(out.variant, result["variant"] as? String, name)

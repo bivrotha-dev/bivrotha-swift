@@ -10,11 +10,8 @@ final class AppLifecycleTests: XCTestCase {
   func tmp() -> URL { FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString) }
 
   func fixture(_ name: String) throws -> [[String: Any]] {
-    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent().deletingLastPathComponent()
-      .appendingPathComponent("conformance.d/ev-p17.json")
-    let root = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
-    return (root[name] as! [String: Any])["cases"] as! [[String: Any]]
+    // the merged sdk/conformance.json (sdk/conformance.d/ev-p17.json is merged into it)
+    try Fixtures.section(name)["cases"] as! [[String: Any]]
   }
 
   static let kept: Set<String> = [

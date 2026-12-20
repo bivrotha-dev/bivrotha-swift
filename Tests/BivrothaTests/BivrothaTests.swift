@@ -93,10 +93,7 @@ final class BivrothaTests: XCTestCase {
 
   // The one mobile suite, shared with every mobile SDK: sdk/conformance.json (mobile section)
   func testSharedConformance() async throws {
-    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent().deletingLastPathComponent()
-      .appendingPathComponent("conformance.json")
-    let root = (try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any])["mobile"] as! [String: Any]
+    let root = try Fixtures.section("mobile")
     let cases = root["cases"] as! [[String: Any]]
     let inv = root["invariants"] as! [String: Any]
     XCTAssertFalse(cases.isEmpty)
@@ -106,6 +103,8 @@ final class BivrothaTests: XCTestCase {
     for c in cases {
       // a case that `requires` an ability (e.g. "timer": a fake clock) is skipped: this runner has none
       if c["requires"] != nil { continue }
+      // a case naming `sdks` without swift is not for this runner
+      if let sdks = c["sdks"] as? [String], !sdks.contains("swift") { continue }
       let name = c["name"] as! String
       let e = Edge(), d = tmp()
       var offline = false
@@ -137,6 +136,7 @@ final class BivrothaTests: XCTestCase {
         let id = ev["eventId"] as! String
         XCTAssertNotNil(re.firstMatch(in: id, range: NSRange(id.startIndex..., in: id)), name)
         XCTAssertTrue((ev["purposes"] as? [String] ?? []).contains(inv["purpose"] as! String), name)
+        // EV-56: the envelope carries schemaVersion only when an app pins one (the invariant is null)
         XCTAssertEqual(ev["schemaVersion"] as? Int, inv["schemaVersion"] as? Int, name)
       }
       if let p = want["path"] as? String { XCTAssertEqual(e.urls.first, "https://e" + p, name) }
@@ -159,10 +159,7 @@ final class BivrothaTests: XCTestCase {
 
   // The app id header (EV-70): sdk/conformance.json "appId" section; a case naming `sdks` without swift is skipped.
   func testAppIdConformance() async throws {
-    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent().deletingLastPathComponent()
-      .appendingPathComponent("conformance.json")
-    let root = (try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any])["appId"] as! [String: Any]
+    let root = try Fixtures.section("appId")
     for c in root["cases"] as! [[String: Any]] {
       if let sdks = c["sdks"] as? [String], !sdks.contains("swift") { continue }
       let name = c["name"] as! String

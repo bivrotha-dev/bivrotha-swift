@@ -17,7 +17,6 @@ public final class Bivrotha {
   struct Wire: Codable {
     var eventId: String
     var eventName: String
-    var schemaVersion = 1
     var occurredAt: String
     var subject: [String: String]
     // the edge rejects events without a purpose; events only leave after analytics consent

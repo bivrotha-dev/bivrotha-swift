@@ -16,10 +16,7 @@ final class ErrorModelTests: XCTestCase {
   }
 
   func testSharedErrorModel() throws {
-    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent().deletingLastPathComponent()
-      .appendingPathComponent("conformance.json")
-    let root = (try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any])["errorModel"] as! [String: Any]
+    let root = try Fixtures.section("errorModel")
     let cases = root["cases"] as! [[String: Any]]
     XCTAssertFalse(cases.isEmpty)
     for c in cases {

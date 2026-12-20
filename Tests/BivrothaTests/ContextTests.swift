@@ -10,10 +10,7 @@ final class ContextTests: XCTestCase {
   func tmp() -> URL { FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString) }
 
   func section(_ name: String) throws -> [String: Any] {
-    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent().deletingLastPathComponent()
-      .appendingPathComponent("conformance.json")
-    return (try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any])[name] as! [String: Any]
+    try Fixtures.section(name)
   }
 
   func cases(_ name: String) throws -> [[String: Any]] {
