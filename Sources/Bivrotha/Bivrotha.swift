@@ -230,7 +230,7 @@ public final class Bivrotha {
   static func pushData(_ p: Any?) -> [AnyHashable: Any]? {
     var queue: [Any?] = [p]
     var i = 0
-    while i < queue.count && i < 8 {
+    while i < queue.count && i < 64 {  // each map queues six slots, nil or not: 8 stopped before content.data
       defer { i += 1 }
       guard let d = queue[i] as? [AnyHashable: Any] else { continue }
       if d["bivrotha_message_id"] is String { return d }
