@@ -6,6 +6,7 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ### Added
 
+- `Recommendations.Reason.owner`: the followed owner behind a `followed_owner` reason (the `from_followed` strategy). `RecommendRequest.filters` and `rules` are sent as given, so the typed filters (ranges, `excludeOwners`, `createdSince`, `hasImage`) and a rule with `preference` need no new type.
 - `eventIdFrom(_:_:)` / `eventIdFrom(_:parts:)`: deterministic UUIDv5 event ids (EV-18), the same value in every SDK (shared `eventIdFrom` vectors).
 - Batch-level defaults (EV-20): a flush sends `{events, defaults}` with the fields every event shares hoisted once and one `sentAt` stamped when the batch is sent; `toWireBatch(_:sentAt:)` is public. The offline queue format is unchanged and older queue files still send.
 - W3C trace context (DX-107): `traceparent:` init option (a function, called once per event) and `track(_:_:traceparent:)`; a valid value is sent as the event's `traceparent`, an invalid or throwing one is not; `validTraceparent(_:)`.
