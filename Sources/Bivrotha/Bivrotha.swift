@@ -996,6 +996,8 @@ public struct RecommendRequest {
   public var mix: [MixEntry]?
   /// Paid candidates placed at fixed positions among the organic items (RC-69): `{candidates: [{id, bid}], positions, minRelevance, max}`. Placed items answer `sponsored: true` and reason `sponsored`; always show the Sponsored label.
   public var sponsored: [String: Any]?
+  /// RC-62, `visually_similar`: rank against this instead of the anchor's stored vector: `{space?, values?, text?}`: `values` (exactly the space's dimension) or `text` (a computed space).
+  public var vector: [String: Any]?
 
   /// One component of a `mix`: the shares are relative and normalised to sum to 1.
   public struct MixEntry {
@@ -1032,6 +1034,7 @@ public struct RecommendRequest {
       ("segmentId", segmentId), ("candidateIds", candidateIds), ("candidates", candidates), ("seenIds", seenIds), ("filters", filters),
       ("rules", rules), ("limit", limit), ("purpose", purpose), ("fields", fields),
       ("paging", paging), ("cursor", cursor), ("mix", mix?.map { $0.body }), ("sponsored", sponsored),
+      ("vector", vector),
     ]
     for (k, v) in pairs { if let v { b[k] = v } }
     return b
