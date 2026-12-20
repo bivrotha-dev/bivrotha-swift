@@ -48,6 +48,8 @@ public enum Routes {
   public static let refunds = "/v1/refunds"
   public static let refund = "/v1/refunds/{id}"
   public static let predictionScoresLookup = "/v1/predictions/scores/lookup"
+  public static let catalogAvailability = "/v1/catalogs/availability"
+  public static let catalogSignals = "/v1/catalogs/signals"
   public static let embedTokens = "/v1/embed-tokens"
   public static let whoami = "/v1/whoami"
   public static let profileWearers = "/v1/profiles/{subject}/wearers"
