@@ -33,6 +33,8 @@ public enum Routes {
   public static let appChallenge = "/v1/app-tokens/challenge"
   public static let appTokens = "/v1/app-tokens"
   public static let consentSelf = "/v1/consent/self"
+  public static let consentBatch = "/v1/consent/batch"
+  public static let consentLookup = "/v1/consent/lookup"
   public static let status = "/v1/status"
   public static let eventFates = "/v1/events/fates"
   public static let rules = "/v1/rules"
