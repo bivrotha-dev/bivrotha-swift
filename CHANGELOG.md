@@ -2,7 +2,7 @@
 
 All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [semver](https://semver.org/) (see STABILITY.md).
 
-## [Unreleased]
+## [0.5.0] - 2026-12-22
 
 ### Added
 
@@ -30,6 +30,11 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 - A secret key (`bvk_`) or management token (`bvpat_`) passed as the property key is refused with `credentialError` = `.api(status: 0, code: "secret_key_in_client")` (the initializer does not throw, so the client sends nothing and makes no request); a key that does not start with `bvp_` logs one warning, `propertyKey should start with bvp_`. The key is never printed. Docs and examples spell the keys `bvp_...` (public), `bvk_...` (secret) and `bvpat_...` (management).
 - Feature-key examples use `features(["affinity:*", "intent"])` and a result like `{ "affinity:commerce.fashion": 0.7, intent: 2 }` instead of `interest.*`, which the edge never served. Glob rule: `*` matches any run of characters, including `/`, `.` and `:`.
+
+### Migration
+
+- Nothing to change for correct keys: a public key (`bvp_...`) is accepted as before. If you pass a secret key (`bvk_`) or management token (`bvpat_`) as the property key, replace it with the public key.
+- If you read feature keys by `interest.*`, use `affinity:*` (the edge never served `interest.*`).
 
 ## [0.4.1] - 2026-12-19
 
