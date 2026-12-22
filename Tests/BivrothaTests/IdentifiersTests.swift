@@ -16,7 +16,7 @@ final class IdentifiersTests: XCTestCase {
       case "normalizePhone": got = Identifiers.normalizePhone(input as! String, defaultCallingCode: code) as Any? ?? NSNull()
       case "hashIdentifier":
         got = Identifiers.hashIdentifier(c["kind"] as! String, input as! String, defaultCallingCode: code) as Any? ?? NSNull()
-      default: got = Identifiers.scrubPII(input)
+      default: got = Identifiers.scrubPII(input, allow: c["allow"] as? [String] ?? [], deny: c["deny"] as? [String] ?? [])
       }
       XCTAssertTrue((got as AnyObject).isEqual(c["expect"]!), "\(c["name"]!): got \(got)")
     }

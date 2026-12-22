@@ -3,7 +3,20 @@ import Foundation
 
 /// Identifier helpers (shared vectors: sdk/conformance.d/dx-sdk-helpers.json, run by every SDK).
 public enum Identifiers {
-  private static let sensitive = ["password", "passwd", "secret", "token", "ssn", "cvv", "cvc", "cardnumber", "authorization", "apikey"]
+  // A key is secret by its whole segments (camelCase, _, -, .), never by a substring: max_tokens, token_count,
+  // tokenizer and passwordless_enabled are not.
+  private static let words: Set<String> = ["password", "passwd", "pwd", "passphrase", "secret", "ssn", "cvv", "cvc", "authorization"]
+  private static let joined: Set<String> = [
+    "apikey", "accesskey", "privatekey", "secretkey", "cardnumber", "cardnum", "accesstoken", "refreshtoken", "idtoken",
+    "authtoken", "apitoken", "bearertoken", "sessiontoken", "csrftoken",
+  ]
+
+  private static func secretKey(_ key: String) -> Bool {
+    let spaced = key.replacingOccurrences(of: "([a-z0-9])([A-Z])", with: "$1 $2", options: .regularExpression)
+    let seg = spaced.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.map { $0.lowercased() }
+    if seg == ["token"] { return true }
+    return seg.enumerated().contains { i, w in words.contains(w) || joined.contains(w) || (i > 0 && joined.contains(seg[i - 1] + w)) }
+  }
   private static let emailInText = try! NSRegularExpression(pattern: "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
   private static func matches(_ pattern: String, _ s: String) -> Bool {
     s.range(of: pattern, options: .regularExpression) != nil
@@ -49,17 +62,20 @@ public enum Identifiers {
     return SHA256.hash(data: Data(v.utf8)).map { String(format: "%02x", $0) }.joined()
   }
 
-  /// A copy (dictionaries, arrays and strings) with sensitive keys set to "[redacted]" and email addresses in text to "[email]".
-  public static func scrubPII(_ value: Any) -> Any {
+  /// A copy (dictionaries, arrays and strings) with secret keys set to "[redacted]" and email addresses in text to "[email]".
+  /// `allow` and `deny` are key names (any case, exact) that are never or always redacted; deny wins.
+  public static func scrubPII(_ value: Any, allow: [String] = [], deny: [String] = []) -> Any {
+    let a = Set(allow.map { $0.lowercased() })
+    let d = Set(deny.map { $0.lowercased() })
     switch value {
     case let s as String:
       return emailInText.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: "[email]")
-    case let a as [Any]:
-      return a.map(scrubPII)
-    case let d as [String: Any]:
-      return d.reduce(into: [String: Any]()) { out, kv in
-        let key = kv.key.lowercased().replacingOccurrences(of: "_", with: "").replacingOccurrences(of: "-", with: "")
-        out[kv.key] = sensitive.contains(where: key.contains) ? "[redacted]" : scrubPII(kv.value)
+    case let arr as [Any]:
+      return arr.map { scrubPII($0, allow: allow, deny: deny) }
+    case let dict as [String: Any]:
+      return dict.reduce(into: [String: Any]()) { out, kv in
+        let l = kv.key.lowercased()
+        out[kv.key] = d.contains(l) || (!a.contains(l) && secretKey(kv.key)) ? "[redacted]" : scrubPII(kv.value, allow: allow, deny: deny)
       }
     default:
       return value
