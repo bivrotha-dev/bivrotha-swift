@@ -97,9 +97,6 @@ final class BivrothaTests: XCTestCase {
     let cases = root["cases"] as! [[String: Any]]
     let inv = root["invariants"] as! [String: Any]
     XCTAssertFalse(cases.isEmpty)
-    for v in root["bucket"] as! [[String: String]] {
-      XCTAssertEqual(String(format: "%.12f", Flags.bucket(v["salt"]!, v["flag"]!, v["subject"]!)), v["value"]!)
-    }
     for c in cases {
       // a case that `requires` an ability (e.g. "timer": a fake clock) is skipped: this runner has none
       if c["requires"] != nil { continue }

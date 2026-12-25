@@ -11,7 +11,7 @@ public enum ConsentStatus: String { case granted, denied, unknown }
 public final class Bivrotha {
   public static let sdkVersion = "0.5.0"
   public typealias Transport = (URLRequest) async throws -> HTTPURLResponse
-  /// Reads a response body (flags, features, recommendations). Defaults to URLSession.
+  /// Reads a response body (features, recommendations). Defaults to URLSession.
   public typealias Fetcher = (URLRequest) async throws -> (Data, HTTPURLResponse)
 
   struct Wire: Codable {
@@ -60,9 +60,6 @@ public final class Bivrotha {
   var lifecycleObservers: [(NotificationCenter, NSObjectProtocol)] = []
   var coldOpened = false
   func withLifecycleState<T>(_ f: () -> T) -> T { lock.withLock(f) }
-  private var flagDoc: [String: Flag]?
-  private var flagEnv: String?
-  private var exposed = Set<String>()
   private var groupId: String?
   private var killed = false
   private var remoteCap: Int?
@@ -170,7 +167,7 @@ public final class Bivrotha {
       storeVersion()
       await flush()
     } else if s != .granted && was == .granted {
-      lock.withLock { mem = []; personalizationOn = false; flagDoc = nil }
+      lock.withLock { mem = []; personalizationOn = false }
       try? FileManager.default.removeItem(at: queueFile)
       try? FileManager.default.removeItem(at: idFile)
       try? FileManager.default.removeItem(at: pzFile)
@@ -183,9 +180,9 @@ public final class Bivrotha {
     if s == .denied { lock.withLock { mem = [] } }
   }
 
-  /// Grants or withdraws the personalization purpose (flags, features, recommendations).
+  /// Grants or withdraws the personalization purpose (features, recommendations).
   public func setPersonalization(_ on: Bool) {
-    let granted: Bool = lock.withLock { personalizationOn = on; if !on { flagDoc = nil }; return status == .granted }
+    let granted: Bool = lock.withLock { personalizationOn = on; return status == .granted }
     guard granted else { return }
     if on {
       try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -390,7 +387,7 @@ public final class Bivrotha {
     let cap = lock.withLock { remoteCap } ?? maxAccountsPerDevice
     if cap > 0 && list.count >= cap {
       let fresh = uuidv7()
-      lock.withLock { anon = fresh; flagDoc = nil; exposed = [] }
+      lock.withLock { anon = fresh }
       if granted { try? fresh.write(to: idFile, atomically: true, encoding: .utf8) }
       list = Array(list.suffix(cap - 1)) // forget the oldest so the list stays at the cap
     }
@@ -443,7 +440,7 @@ public final class Bivrotha {
   public func reset() {
     lock.withLock { groupId = nil }
     lock.withLock {
-      accountId = nil; anon = uuidv7(); mem = []; flagDoc = nil; flagEnv = nil; exposed = []
+      accountId = nil; anon = uuidv7(); mem = []
       sessionIdValue = uuidv7(); sessionAt = nil; campaign = [:]
     }
     try? FileManager.default.removeItem(at: queueFile)
@@ -484,60 +481,6 @@ public final class Bivrotha {
 
   private var canPersonalize: Bool { lock.withLock { status == .granted && personalizationOn } }
 
-  /// Flag decision for `key`, evaluated locally (ruleset v2: ordered rules, typed values, schedule,
-  /// environment). Bucketed by the account id once identified, so the variant follows the person
-  /// across devices (FLG-3). Fails closed to `fallback` without personalization consent.
-  public func decision(
-    _ key: String, segments: [String] = [], traits: [String: JSONValue] = [:], fallback: String = "control"
-  ) async -> FlagDecision {
-    let miss = FlagDecision(variant: fallback, value: .string(fallback), exposure: false)
-    guard canPersonalize else { return miss }
-    var doc = lock.withLock { flagDoc }
-    if doc == nil {
-      guard let res = try? await get(Routes.flags, [URLQueryItem(name: "k", value: propertyKey)]),
-        (200..<300).contains(res.1.statusCode),
-        let parsed = try? JSONDecoder().decode(FlagDoc.self, from: res.0)
-      else { return miss } // a flag read must never crash the app
-      doc = Dictionary(parsed.flags.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
-      lock.withLock { flagDoc = doc; flagEnv = parsed.environment }
-    }
-    guard let flag = doc?[key] else { return miss }
-    let subject = subjectId
-    let ctx = FlagContext(
-      subject: subject, segments: segments, traits: traits, environment: lock.withLock { flagEnv },
-      now: Int64(Date().timeIntervalSince1970 * 1000))
-    let d = Flags.evaluate(flag, ctx)
-    if d.exposure {
-      let first: Bool = lock.withLock { exposed.insert("\(key)\u{0}\(d.variant)\u{0}\(subject)\u{0}\(flag.epoch ?? 0)").inserted }
-      if first { await track("$exposure", ["flag": .string(key), "variant": .string(d.variant)]) }
-    }
-    return d
-  }
-
-  /// Variant key for `key`; see `decision`.
-  public func variant(
-    _ key: String, segments: [String] = [], traits: [String: JSONValue] = [:], fallback: String = "control"
-  ) async -> String {
-    await decision(key, segments: segments, traits: traits, fallback: fallback).variant
-  }
-
-  /// Typed value (FLG-5): `fallback` without consent, for an unknown flag or a value of another type.
-  public func value(
-    _ key: String, fallback: JSONValue, segments: [String] = [], traits: [String: JSONValue] = [:]
-  ) async -> JSONValue {
-    let miss = "\u{0}miss"
-    let d = await decision(key, segments: segments, traits: traits, fallback: miss)
-    if d.variant == miss || d.value == .null { return fallback }
-    switch (d.value, fallback) {
-    case (.string, .string), (.number, .number), (.bool, .bool), (.array, .array), (.object, .object), (_, .null):
-      return d.value
-    default: return fallback
-    }
-  }
-
-  /// Re-reads the flag document on the next `variant` call.
-  public func refreshFlags() { lock.withLock { flagDoc = nil } }
-
   /// Profile features matching any glob (e.g. "affinity:*"); empty without personalization consent.
   public func features(_ patterns: [String]) async throws -> [String: Double] {
     guard canPersonalize else { return [:] }
@@ -551,7 +494,7 @@ public final class Bivrotha {
     var out: [String: Double] = [:]
     // protojson omits zero-valued doubles
     for f in try JSONDecoder().decode(Body.self, from: d).features ?? []
-    where patterns.contains(where: { Flags.globMatch($0, f.key) }) { out[f.key] = f.value ?? 0 }
+    where patterns.contains(where: { globMatch($0, f.key) }) { out[f.key] = f.value ?? 0 }
     return out
   }
 
@@ -958,7 +901,7 @@ public struct SizeEntry: Equatable {
 
 public enum JSONValue: Codable, Equatable {
   case string(String), number(Double), bool(Bool), null
-  /// Flag values and traits may be any JSON (FLG-5).
+  /// Traits may be any JSON.
   case array([JSONValue]), object([String: JSONValue])
 
   public init(from decoder: Decoder) throws {
@@ -1199,199 +1142,8 @@ public func uuidv7(_ now: Date = Date()) -> String {
   return "\(String(c[0..<8]))-\(String(c[8..<12]))-\(String(c[12..<16]))-\(String(c[16..<20]))-\(String(c[20..<32]))"
 }
 
-/// Flags ruleset v2 (docs/flags.md); mirrors engine/crates/experiment `Flag`.
-public struct Flag: Decodable, Equatable {
-  public struct Variant: Decodable, Equatable {
-    public var key: String
-    public var weight: Double
-    /// Typed payload; nil = the variant key.
-    public var value: JSONValue?
-    public init(key: String, weight: Double, value: JSONValue? = nil) {
-      self.key = key; self.weight = weight; self.value = value
-    }
-  }
-  public struct Condition: Decodable, Equatable {
-    /// `audience`, `environment`, `subject` or `trait.<name>`
-    public var attr: String
-    public var op: String
-    public var value: JSONValue?
-  }
-  public struct Rule: Decodable, Equatable {
-    public var id: String?
-    public var conditions: [Condition]?
-    public var variant: String?
-    public var rolloutPct: Double?
-    enum CodingKeys: String, CodingKey {
-      case id, conditions, variant
-      case rolloutPct = "rollout_pct"
-    }
-  }
-  public var key: String
-  public var enabled: Bool
-  public var defaultVariant: String
-  public var variants: [Variant]
-  public var audience: String?
-  public var rolloutPct: Double?
-  public var type: String?
-  public var rules: [Rule]?
-  public var environments: [String]?
-  public var startAt: String?
-  public var endAt: String?
-  /// AJ-83: raised each time an experiment on the flag starts or resumes; part of the exposure memory's key. Absent: 0.
-  public var epoch: Int?
-
-  enum CodingKeys: String, CodingKey {
-    case key, enabled, variants, audience, type, rules, environments, epoch
-    case defaultVariant = "default_variant"
-    case rolloutPct = "rollout_pct"
-    case startAt = "start_at"
-    case endAt = "end_at"
-  }
-
-  public init(
-    key: String, enabled: Bool, defaultVariant: String, variants: [Variant], audience: String? = nil,
-    rolloutPct: Double? = nil, rules: [Rule]? = nil, environments: [String]? = nil
-  ) {
-    self.key = key; self.enabled = enabled; self.defaultVariant = defaultVariant
-    self.variants = variants; self.audience = audience; self.rolloutPct = rolloutPct
-    self.rules = rules; self.environments = environments
-  }
-}
-
-struct FlagDoc: Decodable { var environment: String?; var flags: [Flag] }
-
-/// One flag decision; `exposure` is true only for a random assignment (one `$exposure` is due).
-public struct FlagDecision: Equatable {
-  public var variant: String
-  public var value: JSONValue
-  public var exposure: Bool
-}
-
-/// Everything an evaluation may look at. `subject`: the account id once known, else anonymous id.
-public struct FlagContext {
-  public var subject: String
-  public var personalization = true
-  public var segments: [String] = []
-  public var traits: [String: JSONValue] = [:]
-  public var environment: String?
-  /// Unix ms for the schedule check; nil skips it.
-  public var now: Int64?
-  public init(
-    subject: String, personalization: Bool = true, segments: [String] = [],
-    traits: [String: JSONValue] = [:], environment: String? = nil, now: Int64? = nil
-  ) {
-    self.subject = subject; self.personalization = personalization; self.segments = segments
-    self.traits = traits; self.environment = environment; self.now = now
-  }
-}
-
-/// Local flag evaluation; mirrors engine/crates/experiment and the browser SDK bit for bit.
-public enum Flags {
-  /// FNV-1a 64 over salt, flag and subject, each followed by 0xff; top 53 bits as [0, 1).
-  public static func bucket(_ salt: String, _ flag: String, _ subject: String) -> Double {
-    var h: UInt64 = 0xcbf29ce484222325
-    for p in [salt, flag, subject] {
-      for b in Array(p.utf8) + [0xff] { h = (h ^ UInt64(b)) &* 0x100000001b3 }
-    }
-    return Double(h >> 11) / Double(UInt64(1) << 53)
-  }
-
-  /// v1 signature kept for callers: no traits, environment or clock.
-  public static func evaluate(_ f: Flag, subject: String, segments: [String] = []) -> (variant: String, exposure: Bool) {
-    let d = evaluate(f, FlagContext(subject: subject, segments: segments))
-    return (d.variant, d.exposure)
-  }
-
-  /// RFC 3339 to Unix ms; nil when malformed (the bound is then ignored, like the engine).
-  static func parseMs(_ s: String?) -> Int64? {
-    guard let s, !s.isEmpty else { return nil }
-    let f = ISO8601DateFormatter()
-    f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    if let d = f.date(from: s) { return Int64((d.timeIntervalSince1970 * 1000).rounded()) }
-    f.formatOptions = [.withInternetDateTime]
-    return f.date(from: s).map { Int64($0.timeIntervalSince1970) * 1000 }
-  }
-
-  /// One targeting condition; a missing attribute only satisfies the negative operators.
-  public static func matches(_ c: Flag.Condition, _ ctx: FlagContext) -> Bool {
-    var actual: JSONValue?
-    switch c.attr {
-    case "audience": actual = .array(ctx.segments.map { .string($0) })
-    case "environment": actual = ctx.environment.map { .string($0) }
-    case "subject": actual = .string(ctx.subject)
-    default: if c.attr.hasPrefix("trait.") { actual = ctx.traits[String(c.attr.dropFirst(6))] }
-    }
-    if actual == .null { actual = nil }
-    let want = c.value ?? .null
-    var list = [want]
-    if case .array(let a) = want { list = a }
-    func anyIn(_ a: JSONValue) -> Bool {
-      if case .array(let xs) = a { return xs.contains { list.contains($0) } }
-      return list.contains(a)
-    }
-    func cmp(_ a: JSONValue) -> Int? {
-      switch (a, want) {
-      case (.number(let x), .number(let y)): return x == y ? 0 : (x < y ? -1 : 1)
-      case (.string(let x), .string(let y)): return x == y ? 0 : (x < y ? -1 : 1)
-      default: return nil
-      }
-    }
-    switch c.op {
-    case "exists", "known": return actual != nil
-    case "not_exists", "unknown": return actual == nil
-    case "not_in", "neq": return actual.map { !anyIn($0) } ?? true
-    default: break
-    }
-    guard let a = actual else { return false }
-    switch c.op {
-    case "in", "eq": return anyIn(a)
-    case "gt": return cmp(a).map { $0 > 0 } ?? false
-    case "gte": return cmp(a).map { $0 >= 0 } ?? false
-    case "lt": return cmp(a).map { $0 < 0 } ?? false
-    case "lte": return cmp(a).map { $0 <= 0 } ?? false
-    case "contains":
-      if case .string(let s) = a, case .string(let n) = want { return s.contains(n) }
-      if case .array(let xs) = a { return xs.contains(want) }
-      return false
-    default: return false
-    }
-  }
-
-  /// Pure local evaluation of ruleset v2; mirrors the engine so server and SDK agree.
-  public static func evaluate(_ f: Flag, _ ctx: FlagContext) -> FlagDecision {
-    func decide(_ k: String, _ exposure: Bool) -> FlagDecision {
-      FlagDecision(variant: k, value: f.variants.first { $0.key == k }?.value ?? .string(k), exposure: exposure)
-    }
-    let def = decide(f.defaultVariant, false)
-    let total = f.variants.reduce(0) { $0 + $1.weight }
-    if !ctx.personalization || !f.enabled || total == 0 || ctx.subject.isEmpty { return def }
-    if let envs = f.environments, !envs.isEmpty {
-      guard let e = ctx.environment, envs.contains(e) else { return def }
-    }
-    if let now = ctx.now {
-      if let s = parseMs(f.startAt), now < s { return def }
-      if let e = parseMs(f.endAt), now >= e { return def }
-    }
-    func split(_ pct: Double) -> FlagDecision {
-      if bucket("rollout", f.key, ctx.subject) * 100 >= min(100, max(0, pct)) { return def }
-      var at = bucket("variant", f.key, ctx.subject) * total
-      for v in f.variants {
-        if at < v.weight { return decide(v.key, true) }
-        at -= v.weight
-      }
-      return def
-    }
-    for r in f.rules ?? [] where (r.conditions ?? []).allSatisfy({ matches($0, ctx) }) {
-      if let v = r.variant { return decide(v, false) }
-      return split(r.rolloutPct ?? 100)
-    }
-    if let a = f.audience, !a.isEmpty, !ctx.segments.contains(a) { return def }
-    return split(f.rolloutPct ?? 100)
-  }
-
-  /// 'affinity:*' style glob: '*' matches any run of characters.
-  public static func globMatch(_ pattern: String, _ s: String) -> Bool {
-    let parts = pattern.components(separatedBy: "*").map { NSRegularExpression.escapedPattern(for: $0) }
-    return s.range(of: "^" + parts.joined(separator: ".*") + "$", options: .regularExpression) != nil
-  }
+/// 'affinity:*' style glob: '*' matches any run of characters.
+func globMatch(_ pattern: String, _ s: String) -> Bool {
+  let parts = pattern.components(separatedBy: "*").map { NSRegularExpression.escapedPattern(for: $0) }
+  return s.range(of: "^" + parts.joined(separator: ".*") + "$", options: .regularExpression) != nil
 }

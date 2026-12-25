@@ -1,7 +1,7 @@
 # Bivrotha Swift SDK
 
 Consent-first event collection for iOS and macOS. Zero dependencies (Foundation only), an offline
-file queue, screen and deep-link events, push-token capture, feature flags, profile features and
+file queue, screen and deep-link events, push-token capture, profile features and
 recommendations. Ships a `PrivacyInfo.xcprivacy` App Store privacy manifest (no tracking).
 
 ## Install
@@ -19,7 +19,7 @@ let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .u
 let bvr = Bivrotha(propertyKey: "bvp_...", directory: support.appendingPathComponent("bivrotha"))
 
 await bvr.setConsent(.granted)        // from your consent screen / ATT result; .denied drops and purges
-bvr.setPersonalization(true)          // flags, features, recommendations
+bvr.setPersonalization(true)          // features, recommendations
 
 await bvr.track("listing_viewed", ["listingId": .string("l_1")])
 await bvr.screen("Cart")
@@ -27,7 +27,6 @@ await bvr.identify("acct_123")
 await bvr.openURL(url)                // in onOpenURL / application(_:open:): utm_* attribution only
 await bvr.setPushToken(deviceToken.map { String(format: "%02x", $0) }.joined())
 
-let v = await bvr.variant("checkout_v2", fallback: "control")
 let interests = try await bvr.features(["affinity:*", "intent"])
 let ranked = try await bvr.recommend(candidateIds: ["l_1", "l_2"], limit: 2)
 // The one recommend body (docs/recommendations.md). Non-personal until personalization is on.

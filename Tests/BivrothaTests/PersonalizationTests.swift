@@ -18,7 +18,6 @@ final class ReadEdge {
 
 final class PersonalizationTests: XCTestCase {
   func tmp() -> URL { FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString) }
-  let flagJSON = #"{"flags":[{"key":"checkout","enabled":true,"default_variant":"control","variants":[{"key":"treatment","weight":1}]}]}"#
 
   func make(_ r: ReadEdge, _ e: Edge, dir: URL? = nil) -> Bivrotha {
     Bivrotha(propertyKey: "pk", directory: dir ?? tmp(), endpoint: "https://e", batchSize: 1,
@@ -44,65 +43,13 @@ final class PersonalizationTests: XCTestCase {
 
   func testFailsClosedWithoutPersonalization() async throws {
     let r = ReadEdge(), e = Edge()
-    r.routes["/v1/flags"] = flagJSON
     let c = make(r, e)
-    let v0 = await c.variant("checkout")
-    XCTAssertEqual(v0, "control")
     await c.setConsent(.granted)
-    let v1 = await c.variant("checkout", fallback: "off")
-    XCTAssertEqual(v1, "off")
     let f = try await c.features(["*"])
     XCTAssertTrue(f.isEmpty)
     let recs = try await c.recommend(candidateIds: ["a"])
     XCTAssertTrue(recs.isEmpty)
     XCTAssertTrue(r.requests.isEmpty)
-  }
-
-  func testFlagsEvaluateLocallyWithOneExposure() async {
-    let r = ReadEdge(), e = Edge()
-    r.routes["/v1/flags"] = flagJSON
-    let c = make(r, e)
-    await c.setConsent(.granted)
-    c.setPersonalization(true)
-    let a = await c.variant("checkout"), b = await c.variant("checkout")
-    XCTAssertEqual([a, b], ["treatment", "treatment"])
-    XCTAssertEqual(r.requests.count, 1)
-    let names = e.bodies.flatMap { $0["events"]! }.map { $0["eventName"] as! String }
-    XCTAssertEqual(names.filter { $0 == "$exposure" }.count, 1)
-  }
-
-  // AJ-83: the epoch is part of the exposure memory's key: a raised epoch sends the exposure again
-  func testARaisedEpochSendsTheExposureAgainAndTheSameEpochDoesNot() async {
-    func doc(_ epoch: Int) -> String {
-      #"{"flags":[{"key":"checkout","enabled":true,"default_variant":"control","variants":[{"key":"treatment","weight":1}],"epoch":\#(epoch)}]}"#
-    }
-    let r = ReadEdge(), e = Edge()
-    r.routes["/v1/flags"] = doc(0)
-    let c = make(r, e)
-    await c.setConsent(.granted)
-    c.setPersonalization(true)
-    func exposures() -> Int {
-      e.bodies.flatMap { $0["events"]! }.map { $0["eventName"] as! String }.filter { $0 == "$exposure" }.count
-    }
-    for _ in 0..<2 { _ = await c.variant("checkout") }
-    XCTAssertEqual(exposures(), 1)
-    r.routes["/v1/flags"] = doc(1)
-    c.refreshFlags()
-    for _ in 0..<2 { _ = await c.variant("checkout") }
-    XCTAssertEqual(exposures(), 2)
-    c.refreshFlags()
-    for _ in 0..<2 { _ = await c.variant("checkout") }
-    XCTAssertEqual(exposures(), 2)
-  }
-
-  func testFlagReadFailureReturnsFallback() async {
-    let r = ReadEdge(), e = Edge()
-    r.status = 500
-    let c = make(r, e)
-    await c.setConsent(.granted)
-    c.setPersonalization(true)
-    let v = await c.variant("checkout", fallback: "safe")
-    XCTAssertEqual(v, "safe")
   }
 
   func testFeaturesAndRecommend() async throws {
@@ -186,58 +133,9 @@ final class PersonalizationTests: XCTestCase {
     XCTAssertFalse(FileManager.default.fileExists(atPath: d.appendingPathComponent("bvr_pz").path))
   }
 
-  func testEvaluateAudienceRolloutAndGlob() {
-    let f = Flag(key: "checkout", enabled: true, defaultVariant: "control", variants: [.init(key: "t", weight: 1)])
-    var aud = f; aud.audience = "vip"
-    XCTAssertEqual(Flags.evaluate(aud, subject: "u1").variant, "control")
-    XCTAssertEqual(Flags.evaluate(aud, subject: "u1", segments: ["vip"]).variant, "t")
-    var off = f; off.rolloutPct = 0
-    XCTAssertFalse(Flags.evaluate(off, subject: "u1").exposure)
-    XCTAssertTrue(Flags.globMatch("a.b*", "a.bc"))
-    XCTAssertFalse(Flags.globMatch("a.b*", "axbc"))
-  }
-
-  // Flags ruleset v2, shared with the engine and every SDK: sdk/flags-v2-vectors.json
-  func testSharedFlagsV2Vectors() throws {
-    struct Ctx: Decodable {
-      var subject: String?; var personalization: Bool?; var segments: [String]?
-      var traits: [String: JSONValue]?; var environment: String?; var now: Int64?
-    }
-    struct Expect: Decodable { var variant: String; var value: JSONValue; var exposure: Bool }
-    struct Case: Decodable { var name: String; var flag: String; var ctx: Ctx; var expect: Expect }
-    struct Bucket: Decodable { var salt: String; var flag: String; var subject: String; var value: String }
-    struct Vectors: Decodable { var bucket: [Bucket]; var flags: [Flag]; var cases: [Case] }
-    let v = try JSONDecoder().decode(Vectors.self, from: Data(contentsOf: Fixtures.url("flags-v2-vectors.json")))
-    for b in v.bucket {
-      XCTAssertEqual(String(format: "%.12f", Flags.bucket(b.salt, b.flag, b.subject)), b.value)
-    }
-    XCTAssertFalse(v.cases.isEmpty)
-    for c in v.cases {
-      let f = v.flags.first { $0.key == c.flag }!
-      let ctx = FlagContext(
-        subject: c.ctx.subject ?? "", personalization: c.ctx.personalization ?? false,
-        segments: c.ctx.segments ?? [], traits: c.ctx.traits ?? [:], environment: c.ctx.environment,
-        now: c.ctx.now)
-      let d = Flags.evaluate(f, ctx)
-      XCTAssertEqual(d, FlagDecision(variant: c.expect.variant, value: c.expect.value, exposure: c.expect.exposure), c.name)
-    }
-  }
-
-  func testRuleVariantsAndTypedValues() async {
-    let r = ReadEdge(), e = Edge()
-    r.routes["/v1/flags"] = #"{"environment":"prod","flags":[{"key":"limit","enabled":true,"default_variant":"low","type":"number","rollout_pct":0,"variants":[{"key":"low","weight":1,"value":10},{"key":"high","weight":1,"value":20}],"rules":[{"conditions":[{"attr":"trait.plan","op":"eq","value":"pro"}],"variant":"high"}]}]}"#
-    let c = make(r, e)
-    await c.setConsent(.granted)
-    c.setPersonalization(true)
-    let pro: [String: JSONValue] = ["plan": .string("pro")]
-    let hi = await c.variant("limit", traits: pro)
-    XCTAssertEqual(hi, "high")
-    let v20 = await c.value("limit", fallback: .number(0), traits: pro)
-    XCTAssertEqual(v20, .number(20))
-    let v10 = await c.value("limit", fallback: .number(0))
-    XCTAssertEqual(v10, .number(10))
-    let wrongType = await c.value("limit", fallback: .string("x"))
-    XCTAssertEqual(wrongType, .string("x"))
+  func testGlobs() {
+    XCTAssertTrue(globMatch("a.b*", "a.bc"))
+    XCTAssertFalse(globMatch("a.b*", "axbc"))
   }
 
   func testScreensDeepLinksPushAndWireShape() async {
