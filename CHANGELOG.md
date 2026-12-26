@@ -10,7 +10,7 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ### Migration
 
-- Read flags with the Lucida SDK or OpenFeature, using the account id (else the anonymous id) as the distinct id. `track` still accepts `$exposure`.
+- Read flags with your flag service's SDK or OpenFeature, using the account id (else the anonymous id) as the distinct id. `track` still accepts `$exposure`.
 
 ## [0.5.0] - 2026-12-22
 
