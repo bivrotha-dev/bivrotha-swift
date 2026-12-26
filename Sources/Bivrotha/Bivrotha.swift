@@ -51,7 +51,6 @@ public final class Bivrotha {
   private let visitorTokenProvider: ((String) async -> String?)?
   private var providedToken: String?
   private var screenName: String?
-  private var lastPush: (token: String, provider: String)?
   /// App life-cycle events the SDK sends itself (EV-48); false leaves them to `attachLifecycle` and the manual calls.
   public let autoLifecycle: Bool
   /// The version seen at start that is not stored yet (consent was not granted when it was seen).
@@ -197,75 +196,6 @@ public final class Bivrotha {
     a["screen"] = .string(name)
     if let from { a["from"] = .string(from) }
     await track("screen_view", a)
-  }
-
-  /// Records the APNs device token (hex) so journeys can reach this install; sent only after consent.
-  public func setPushToken(_ token: String, provider: String = "apns") async {
-    lock.withLock { lastPush = (token, provider) }
-    await track("$push_token", ["provider": .string(provider), "token": .string(token)])
-  }
-
-  /// Switches the token last given to `setPushToken` off (false) or on (true); the token is kept. Nothing is sent before a token was registered.
-  public func setPushSubscribed(_ subscribed: Bool) async {
-    guard let last = lock.withLock({ lastPush }) else { return }
-    await track("$push_token", ["provider": .string(last.provider), "token": .string(last.token), "subscribed": .bool(subscribed)])
-  }
-
-  /// Reports `push_opened` from the notification's userInfo (the keys Bivrotha put there). Returns false, sending nothing, for a notification Bivrotha did not send.
-  @discardableResult
-  public func trackPushOpened(_ userInfo: [AnyHashable: Any]) async -> Bool {
-    guard let id = userInfo["bivrotha_message_id"] as? String else { return false }
-    var a: [String: JSONValue] = ["message_id": .string(id)]
-    if let j = userInfo["journey_id"] as? String { a["journey_id"] = .string(j) }
-    if let s = userInfo["step"] as? String { a["step"] = .string(s) }
-    await track("push_opened", a)
-    return true
-  }
-
-  /// The notification's data object in the shapes the push APIs hand over (the userInfo itself, a
-  /// response, a request's content ...): the first dictionary that holds `bivrotha_message_id`.
-  static func pushData(_ p: Any?) -> [AnyHashable: Any]? {
-    var queue: [Any?] = [p]
-    var i = 0
-    while i < queue.count && i < 64 {  // each map queues six slots, nil or not: 8 stopped before content.data
-      defer { i += 1 }
-      guard let d = queue[i] as? [AnyHashable: Any] else { continue }
-      if d["bivrotha_message_id"] is String { return d }
-      for k in ["data", "userInfo", "response", "notification", "request", "content"] { queue.append(d[k]) }
-    }
-    return nil
-  }
-
-  /// The ids Bivrotha attached to a notification, as the attributes the push events carry.
-  private static func pushAttrs(_ d: [AnyHashable: Any]) -> [String: JSONValue] {
-    var a: [String: JSONValue] = ["message_id": .string(d["bivrotha_message_id"] as? String ?? "")]
-    for k in ["campaign_id", "journey_id"] { if let v = d[k] as? String, !v.isEmpty { a[k] = .string(v) } }
-    return a
-  }
-
-  /// Reports that a notification reached the device: `push_received` with the message, campaign and
-  /// journey ids Bivrotha put in its data (`channel: "push"`). Pass the userInfo, or a notification
-  /// or response holding it. Returns false, sending nothing, for a notification Bivrotha did not send.
-  @discardableResult
-  public func pushReceived(_ payload: Any?) async -> Bool {
-    guard let d = Bivrotha.pushData(payload) else { return false }
-    var a = Bivrotha.pushAttrs(d)
-    a["channel"] = .string("push")
-    await track("push_received", a)
-    return true
-  }
-
-  /// Reports that the person opened the app from a notification: `push_opened` with the message,
-  /// campaign and journey ids (and `action` when one of its buttons was pressed), then `app_opened`
-  /// with `from: "push"`. Returns false, sending nothing, for a notification Bivrotha did not send.
-  @discardableResult
-  public func pushOpened(_ payload: Any?, action: String? = nil) async -> Bool {
-    guard let d = Bivrotha.pushData(payload) else { return false }
-    var a = Bivrotha.pushAttrs(d)
-    if let action, !action.isEmpty { a["action"] = .string(action) }
-    await track("push_opened", a)
-    await track("app_opened", ["from": .string("push")])
-    return true
   }
 
   /// First start of this install -> `app_installed`; a different version or build than the last
@@ -687,32 +617,6 @@ public final class Bivrotha {
 
   /// Clears every stated preference.
   public func clearPreferences() async throws -> [String: Any]? { try await prefs("DELETE", nil) }
-
-  /// Native in-app channel: unread journey messages for this user, newest first. Sending already
-  /// required the journey's consent purpose, so reading needs only consent (a stable id).
-  public func messages(limit: Int? = nil) async throws -> [[String: Any]] {
-    guard consent == .granted else { return [] }
-    var q = [URLQueryItem(name: "k", value: propertyKey)]
-    if let limit { q.append(URLQueryItem(name: "limit", value: String(limit))) }
-    let (d, r) = try await get(Routes.messages.replacingOccurrences(of: "{subject}", with: subjectPath), q)
-    guard (200..<300).contains(r.statusCode) else { throw BivrothaError.status(r.statusCode) }
-    return ((try JSONSerialization.jsonObject(with: d) as? [String: Any])?["messages"] as? [[String: Any]]) ?? []
-  }
-
-  /// Marks messages read once shown or dismissed; returns how many changed.
-  public func markRead(_ ids: [String]) async throws -> Int {
-    guard consent == .granted, !ids.isEmpty else { return 0 }
-    var c = URLComponents(string: endpoint)!
-    c.percentEncodedPath += Routes.messages.replacingOccurrences(of: "{subject}", with: subjectPath) + "/read"
-    c.queryItems = [URLQueryItem(name: "k", value: propertyKey)]
-    var req = URLRequest(url: c.url!)
-    req.httpMethod = "POST"
-    req.setValue("application/json", forHTTPHeaderField: "content-type")
-    req.httpBody = try JSONSerialization.data(withJSONObject: ["ids": Array(ids.prefix(100))])
-    let (d, r) = try await fetcher(withVisitor(req))
-    guard (200..<300).contains(r.statusCode) else { throw BivrothaError.status(r.statusCode) }
-    return ((try JSONSerialization.jsonObject(with: d) as? [String: Any])?["read"] as? Int) ?? 0
-  }
 
   /// Sets the visitor token (PRO-6) your server minted for this app's anonymous id with
   /// POST /v1/visitor-tokens. It is sent as X-Bivrotha-Visitor on profile, preference, feature and

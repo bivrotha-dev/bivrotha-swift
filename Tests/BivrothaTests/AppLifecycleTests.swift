@@ -4,8 +4,8 @@ import XCTest
 import FoundationNetworking
 #endif
 
-/// EV-48: install and update detection, the life-cycle events and the push receipts, driven by the
-/// `appLifecycle` and `pushReceipts` sections of sdk/conformance.d/ev-p17.json.
+/// EV-48: install and update detection and the life-cycle events, driven by the
+/// `appLifecycle` section of sdk/conformance.d/ev-p17.json.
 final class AppLifecycleTests: XCTestCase {
   func tmp() -> URL { FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString) }
 
@@ -16,7 +16,6 @@ final class AppLifecycleTests: XCTestCase {
 
   static let kept: Set<String> = [
     "cold", "from", "previous_version", "previous_build", "link", "utm_source", "utm_medium",
-    "message_id", "campaign_id", "journey_id", "channel", "action",
   ]
 
   /// [eventName, attributes] of every event the edge got, attributes narrowed to the ones the cases name.
@@ -95,18 +94,4 @@ final class AppLifecycleTests: XCTestCase {
     XCTAssertTrue(e.bodies.isEmpty)
   }
 
-  func testPushReceiptsConformance() async throws {
-    for c in try fixture("pushReceipts") {
-      let name = c["name"] as! String
-      let e = Edge()
-      let bvr = Bivrotha(propertyKey: "pk", directory: tmp(), batchSize: 100, transport: e.transport)
-      if c["consent"] as? String == "granted" { await bvr.setConsent(.granted) }
-      for s in c["steps"] as! [[String: Any]] {
-        if s["do"] as? String == "pushReceived" { await bvr.pushReceived(s["payload"]) }
-        else { await bvr.pushOpened(s["payload"], action: s["action"] as? String) }
-      }
-      await bvr.flush()
-      assertEvents(shape(e), (c["expect"] as! [String: Any])["events"] as! [Any], name)
-    }
-  }
 }

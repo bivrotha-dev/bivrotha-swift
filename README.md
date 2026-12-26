@@ -1,7 +1,7 @@
 # Bivrotha Swift SDK
 
 Consent-first event collection for iOS and macOS. Zero dependencies (Foundation only), an offline
-file queue, screen and deep-link events, push-token capture, profile features and
+file queue, screen and deep-link events, profile features and
 recommendations. Ships a `PrivacyInfo.xcprivacy` App Store privacy manifest (no tracking).
 
 ## Install
@@ -25,7 +25,6 @@ await bvr.track("listing_viewed", ["listingId": .string("l_1")])
 await bvr.screen("Cart")
 await bvr.identify("acct_123")
 await bvr.openURL(url)                // in onOpenURL / application(_:open:): utm_* attribution only
-await bvr.setPushToken(deviceToken.map { String(format: "%02x", $0) }.joined())
 
 let interests = try await bvr.features(["affinity:*", "intent"])
 let ranked = try await bvr.recommend(candidateIds: ["l_1", "l_2"], limit: 2)
@@ -54,14 +53,6 @@ With `autoLifecycle: true` (the default) UIKit apps need no call: the client sen
 `app_updated {previous_version, previous_build}` (from `CFBundleShortVersionString` and `CFBundleVersion`,
 kept in the SDK's directory once consent is granted), the cold `app_opened`, a warm one on each foreground
 and `app_backgrounded`. Pass `autoLifecycle: false` to send them yourself.
-
-```swift
-await bvr.pushReceived(notification.request.content.userInfo)             // push_received
-await bvr.pushOpened(response.notification.request.content.userInfo,       // push_opened, then
-                     action: response.actionIdentifier)                    // app_opened {from: "push"}
-```
-
-Both return false and send nothing for a notification Bivrotha did not send.
 
 On other platforms call `appOpened(cold:)` and `appBackgrounded()` from your own lifecycle hooks.
 
@@ -105,7 +96,6 @@ let id = try eventIdFrom("orders", "shop-1", "o-1") // same UUIDv5 in every SDK;
 | `profile(include:keys:explain:)`                            | `GET /v1/profiles/{subject}`             | nil without personalization consent                                                           |
 | `preferences()`, `setPreferences(_:)`, `setSizes(_:)`, `clearPreferences()` | `/v1/profiles/{subject}/preferences`     | analytics consent is enough; `.null` clears a key                                             |
 | `savedSearches()`, `saveSearch(id:_:)`, `removeSearch(id:)` | `/v1/profiles/{subject}/standing-queries` | saved searches (MK-43); analytics consent is enough |
-| `messages(limit:)`, `markRead(_:)`                          | `/v1/profiles/{subject}/messages[/read]` | in-app journey messages; analytics consent is enough                                          |
 | `maxAccountsPerDevice:` (default 3)                         |                                          | an account past the cap gets a fresh anonymous id; the remote config value wins               |
 | `appId:` (default the main bundle id)                       |                                          | sent as `X-Bivrotha-App` on every request; a public source that lists app ids accepts the app |
 

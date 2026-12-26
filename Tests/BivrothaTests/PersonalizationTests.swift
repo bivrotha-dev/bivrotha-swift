@@ -138,18 +138,16 @@ final class PersonalizationTests: XCTestCase {
     XCTAssertFalse(globMatch("a.b*", "axbc"))
   }
 
-  func testScreensDeepLinksPushAndWireShape() async {
+  func testScreensDeepLinksAndWireShape() async {
     let r = ReadEdge(), e = Edge()
     let c = make(r, e)
     await c.setConsent(.granted)
     await c.screen("Home")
     await c.screen("Cart")
     await c.openURL(URL(string: "myapp://product/1?utm_source=mail&token=secret#x")!)
-    await c.setPushToken("abcd")
     let evs = e.bodies.flatMap { $0["events"]! }
     XCTAssertEqual(evs[1]["attributes"] as? [String: String], ["screen": "Cart", "from": "Home"])
     XCTAssertEqual(evs[2]["attributes"] as? [String: String], ["link": "myapp://product/1", "utm_source": "mail"])
-    XCTAssertEqual(evs[3]["attributes"] as? [String: String], ["provider": "apns", "token": "abcd"])
     for ev in evs {
       XCTAssertEqual(ev["purposes"] as? [String], ["PURPOSE_ANALYTICS"])
       // context is a closed proto message on the edge: only its fields (EV-21)
