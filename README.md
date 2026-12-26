@@ -7,7 +7,7 @@ recommendations. Ships a `PrivacyInfo.xcprivacy` App Store privacy manifest (no 
 ## Install
 
 ```swift
-.package(url: "https://github.com/bivrotha-dev/bivrotha-swift", from: "0.2.0")
+.package(url: "https://github.com/bivrotha-dev/bivrotha-swift", from: "0.4.0")
 ```
 
 ## Quick start
